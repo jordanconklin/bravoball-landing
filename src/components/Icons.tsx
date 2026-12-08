@@ -63,13 +63,6 @@ export const CalendarIcon: React.FC<IconProps> = (props) => (
   </Svg>
 );
 
-// Heart: favorite drills.
-export const HeartIcon: React.FC<IconProps> = (props) => (
-  <Svg {...props}>
-    <path d="M16 26.5S4.5 20 4.5 12.2A5.7 5.7 0 0 1 16 9.4a5.7 5.7 0 0 1 11.5 2.8C27.5 20 16 26.5 16 26.5z" />
-  </Svg>
-);
-
 // Paw print: Bravo the dog.
 export const PawIcon: React.FC<IconProps> = (props) => (
   <Svg {...props}>

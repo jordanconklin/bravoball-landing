@@ -31,11 +31,12 @@ export const BenefitCard: React.FC<BenefitCardProps> = ({
   );
 };
 
+// Rotation only, so the lift (a separate translate) can ease in and out.
 const wiggle = keyframes`
-  0% { transform: translateY(-4px) rotate(0deg); }
-  30% { transform: translateY(-4px) rotate(-8deg); }
-  60% { transform: translateY(-4px) rotate(6deg); }
-  100% { transform: translateY(-4px) rotate(0deg); }
+  0% { rotate: 0deg; }
+  30% { rotate: -8deg; }
+  60% { rotate: 6deg; }
+  100% { rotate: 0deg; }
 `;
 
 const BenefitIcon = styled.div`
@@ -46,7 +47,7 @@ const BenefitIcon = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.2s ease;
+  transition: translate 0.2s ease;
 `;
 
 const Benefit = styled.div`
@@ -56,11 +57,13 @@ const Benefit = styled.div`
   max-width: 220px;
 
   &:hover .benefit-icon {
-    animation: ${wiggle} 0.5s ease-in-out forwards;
+    translate: 0 -4px;
+    animation: ${wiggle} 0.5s ease-in-out;
   }
 
   @media (prefers-reduced-motion: reduce) {
     &:hover .benefit-icon {
+      translate: none;
       animation: none;
     }
   }

@@ -129,6 +129,14 @@ const Phone = styled.div`
     transform: translateY(-6px) rotate(-1deg);
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+
+    &:hover {
+      transform: none;
+    }
+  }
+
   img {
     display: block;
     width: 100%;
@@ -157,7 +165,7 @@ const Eyebrow = styled.div`
   margin-bottom: 1rem;
   border-radius: 999px;
   background: #FFF6DD;
-  color: #D9962B;
+  color: #8A5A00;
   font-family: 'Poppins', sans-serif;
   font-size: 0.8rem;
   font-weight: 700;
