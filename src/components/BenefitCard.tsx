@@ -48,6 +48,12 @@ const BenefitIcon = styled.div`
   align-items: center;
   justify-content: center;
   transition: translate 0.2s ease;
+
+  @media (max-width: 768px) {
+    width: 56px;
+    height: 56px;
+    margin-bottom: 0.75rem;
+  }
 `;
 
 const Benefit = styled.div`
@@ -55,6 +61,10 @@ const Benefit = styled.div`
   padding: 1rem;
   flex: 1;
   max-width: 220px;
+
+  @media (max-width: 768px) {
+    padding: 0.75rem 1rem;
+  }
 
   &:hover .benefit-icon {
     translate: 0 -4px;
@@ -75,6 +85,11 @@ const BenefitTitle = styled.h3`
   font-weight: 700;
   color: #4b4b4b;
   margin-bottom: 0.5rem;
+
+  @media (max-width: 768px) {
+    margin-top: 0;
+    margin-bottom: 0.25rem;
+  }
 `;
 
 const BenefitText = styled.p`
@@ -83,4 +98,8 @@ const BenefitText = styled.p`
   font-weight: 400;
   color: #777;
   line-height: 1.5;
+
+  @media (max-width: 768px) {
+    margin: 0;
+  }
 `;
