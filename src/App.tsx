@@ -58,7 +58,6 @@ function App() {
     {
       imageSrc: '/screens/training-plan-path.webp',
       imageAlt: 'BravoBall training plan: today\'s drills laid out as a path on a soccer field, two drills checked off and the next one ready, with Bravo the dog announcing the day\'s focus',
-      eyebrow: { icon: <PathIcon size={18} />, text: 'Training plan' },
       title: 'Follow Your Path',
       description: 'Tell Bravo your position, level, goals and weekly schedule. You get a training plan built around your games and team practices, with each day laid out as a path of drills. Tap play and go.',
       blobColor: '#FFF3D1',
@@ -67,7 +66,6 @@ function App() {
     {
       imageSrc: '/screens/session-generator.webp',
       imageAlt: 'BravoBall Customize Session screen with focus skills, training preferences and a list of drills',
-      eyebrow: { icon: <SessionIcon size={18} />, text: 'Session generator' },
       title: 'Build Any Session',
       description: 'Want something different today? Pick your focus skills, how long you have, and the space and equipment you\'ve got. Remove drills, or add more from 100+ drills in the library or straight from your favorites.',
       blobColor: '#EDF9E0',
@@ -76,7 +74,6 @@ function App() {
     {
       imageSrc: '/screens/drill-follow-along.webp',
       imageAlt: 'BravoBall drill screen with a video demo, set and rep counts, and a countdown timer',
-      eyebrow: { icon: <FollowAlongIcon size={18} />, text: 'Follow along' },
       title: 'Train Along Every Drill',
       description: 'Every drill comes with a video demo, sets, reps and a timer, so you always know what to do next. Have to stop early? Finished drills are saved, and you pick up right where you left off.',
       blobColor: '#E7F4FD',
@@ -85,7 +82,6 @@ function App() {
     {
       imageSrc: '/screens/progress-calendar.webp',
       imageAlt: 'BravoBall plan calendar: weeks of training, practice, game and recovery days, each week with its own focus, and today showing 2 of 5 drills done',
-      eyebrow: { icon: <CalendarIcon size={18} />, text: 'Calendar & progress' },
       title: 'See Your Whole Plan',
       description: 'Your plan calendar shows every training day, team practice, game and recovery day, and each week has its own focus. Tap a day to change it. Days you started show how far you got, and your streak grows every day you train.',
       blobColor: '#FFF0E0',
@@ -154,7 +150,6 @@ function App() {
                     key={index}
                     imageSrc={feature.imageSrc}
                     imageAlt={feature.imageAlt}
-                    eyebrow={feature.eyebrow}
                     title={feature.title}
                     description={feature.description}
                     blobColor={feature.blobColor}
@@ -290,7 +285,7 @@ const HeroSection = styled.div`
   
   @media (max-width: 768px) {
     grid-template-columns: 1fr;
-    padding: 4rem 1rem;
+    padding: 2rem 1rem 2.5rem;
     text-align: center;
     gap: 1rem;
     direction: ltr;
@@ -339,8 +334,8 @@ const AnimationWrapper = styled.div`
   }
   
   @media (max-width: 768px) {
-    height: 280px;
-    margin-bottom: 2rem;
+    height: 240px;
+    margin-bottom: 0;
     
     canvas {
       max-width: 360px;
@@ -440,7 +435,8 @@ const BenefitsSection = styled.div`
   
   @media (max-width: 768px) {
     flex-direction: column;
-    gap: 2rem;
+    gap: 0.25rem;
+    padding: 1.5rem 1rem;
   }
 `;
 
@@ -470,7 +466,7 @@ const CTASection = styled.section`
   position: relative;
 
   @media (max-width: 768px) {
-    padding: 3rem 1rem;
+    padding: 2.5rem 1rem;
   }
 `;
 
