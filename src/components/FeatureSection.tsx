@@ -7,8 +7,6 @@ interface FeatureSectionProps {
   imageAlt: string;
   title: string;
   description: string;
-  // Short label above the title, with an icon.
-  eyebrow?: { icon: React.ReactNode; text: string };
   // Background blob color behind the phone.
   blobColor?: string;
   isReversed?: boolean;
@@ -19,7 +17,6 @@ export const FeatureSection: React.FC<FeatureSectionProps> = ({
   imageAlt,
   title,
   description,
-  eyebrow,
   blobColor = '#FFF3D1',
   isReversed = false,
 }) => {
@@ -44,12 +41,6 @@ export const FeatureSection: React.FC<FeatureSectionProps> = ({
       </FeatureImage>
       <motion.div {...reveal} transition={{ duration: 0.6, delay: 0.1, ease: 'easeOut' }}>
         <FeatureContent>
-          {eyebrow && (
-            <Eyebrow>
-              {eyebrow.icon}
-              <span>{eyebrow.text}</span>
-            </Eyebrow>
-          )}
           <FeatureTitle>{title}</FeatureTitle>
           <FeatureDescription>{description}</FeatureDescription>
         </FeatureContent>
@@ -75,8 +66,8 @@ const FeatureGrid = styled.section<{ isReversed: boolean }>`
   @media (max-width: 768px) {
     grid-template-columns: 1fr;
     text-align: center;
-    gap: 2rem;
-    padding: 2.5rem 1rem;
+    gap: 1.25rem;
+    padding: 1.5rem 1rem;
     direction: ltr;
   }
 `;
@@ -87,6 +78,10 @@ const FeatureImage = styled.div`
   align-items: center;
   justify-content: center;
   padding: 1.5rem 0;
+
+  @media (max-width: 768px) {
+    padding: 0.5rem 0;
+  }
 `;
 
 const Blob = styled.div`
@@ -155,22 +150,6 @@ const FeatureContent = styled.div`
   @media (max-width: 768px) {
     margin: 0 auto;
   }
-`;
-
-const Eyebrow = styled.div`
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0.85rem 0.35rem 0.6rem;
-  margin-bottom: 1rem;
-  border-radius: 999px;
-  background: #FFF6DD;
-  color: #8A5A00;
-  font-family: 'Poppins', sans-serif;
-  font-size: 0.8rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 `;
 
 const FeatureTitle = styled.h2`
