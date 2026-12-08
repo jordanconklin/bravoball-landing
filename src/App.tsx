@@ -6,6 +6,7 @@ import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
 import { SignUpPage } from './SignUp';
 import { FeatureSection } from './components/FeatureSection';
 import { BenefitCard } from './components/BenefitCard';
+import { PathIcon, SessionIcon, FollowAlongIcon, CalendarIcon } from './components/Icons';
 import PrivacyPolicy from './components/PrivacyPolicy';
 import ReleaseNotes from './components/ReleaseNotes';
 import DeleteAccountInfo from './components/DeleteAccountInfo';
@@ -28,54 +29,66 @@ function App() {
 
   const benefits = [
     {
-      icon: '🤖',
-      title: 'AI-Powered Training',
-      description: 'Personalized drills that adapt to your level'
+      icon: <PathIcon />,
+      title: 'Your Own Plan',
+      description: 'A weekly plan built around your games and practices',
+      color: '#D99A1E', shade: '#F9CC53', tint: '#FFF6DD',
     },
     {
-      icon: '⚽️',
-      title: 'Equipment Flexible',
-      description: 'Train with whatever you have available'
+      icon: <SessionIcon />,
+      title: 'Sessions in Seconds',
+      description: 'Pick your skills, time and gear. Bravo builds the rest',
+      color: '#60AE17', shade: '#70D412', tint: '#EDF9E0',
     },
     {
-      icon: '⚡️',
-      title: 'Follow-Along Training',
-      description: 'Video-guided drills with timing and instructions'
+      icon: <FollowAlongIcon />,
+      title: 'Follow-Along Drills',
+      description: 'Video demos with a timer for every set',
+      color: '#5FA3D6', shade: '#86C9F7', tint: '#E7F4FD',
     },
     {
-      icon: '📈',
-      title: 'Progress Tracking',
-      description: 'Monitor your improvement over time'
+      icon: <CalendarIcon />,
+      title: 'Every Rep Counts',
+      description: 'Streaks, a training calendar, and saved progress',
+      color: '#E07A12', shade: '#FA8211', tint: '#FFF0E0',
     }
   ];
 
   const features = [
     {
-      imageSrc: '/bravoball_main.png',
-      imageAlt: 'Session Generator Interface',
-      title: 'Smart Session Generator',
-      description: 'Our AI analyzes your skill level and goals to create personalized training sessions. Get custom drills that adapt to your progress and available equipment for the day.',
+      imageSrc: '/screens/training-plan-path.webp',
+      imageAlt: 'BravoBall training plan: today\'s drills laid out as a path on a soccer field, two drills checked off and the next one ready, with Bravo the dog announcing the day\'s focus',
+      eyebrow: { icon: <PathIcon size={18} />, text: 'Training plan' },
+      title: 'Follow Your Path',
+      description: 'Tell Bravo your position, level, goals and weekly schedule. You get a training plan built around your games and team practices, with each day laid out as a path of drills. Tap play and go.',
+      blobColor: '#FFF3D1',
       isReversed: false
     },
     {
-      imageSrc: '/bravoball_session.png',
-      imageAlt: 'Interactive Session Interface',
-      title: 'Interactive Training Sessions',
-      description: 'Follow along with guided sessions featuring drill videos and real-time timing. Watch demonstrations, time your drills, and track your performance as you train.',
+      imageSrc: '/screens/session-generator.webp',
+      imageAlt: 'BravoBall Customize Session screen with focus skills, training preferences and a list of drills',
+      eyebrow: { icon: <SessionIcon size={18} />, text: 'Session generator' },
+      title: 'Build Any Session',
+      description: 'Want something different today? Pick your focus skills, how long you have, and the space and equipment you\'ve got. Remove drills, or add more from 100+ drills in the library or straight from your favorites.',
+      blobColor: '#EDF9E0',
       isReversed: true
     },
     {
-      imageSrc: '/bravoball_questions.png',
-      imageAlt: 'Drill Catalog Interface',
-      title: 'Personalized Setup',
-      description: 'Tell us about your goals, available equipment, and space. We\'ll create the perfect training plan just for you.',
+      imageSrc: '/screens/drill-follow-along.webp',
+      imageAlt: 'BravoBall drill screen with a video demo, set and rep counts, and a countdown timer',
+      eyebrow: { icon: <FollowAlongIcon size={18} />, text: 'Follow along' },
+      title: 'Train Along Every Drill',
+      description: 'Every drill comes with a video demo, sets, reps and a timer, so you always know what to do next. Have to stop early? Finished drills are saved, and you pick up right where you left off.',
+      blobColor: '#E7F4FD',
       isReversed: false
     },
     {
-      imageSrc: '/bravoball_progress.png',
-      imageAlt: 'Progress Tracking Interface',
-      title: 'Track Your Progress',
-      description: 'Monitor your improvement over time with detailed progress tracking. See your skill development visualized and get insights on areas to focus on.',
+      imageSrc: '/screens/progress-calendar.webp',
+      imageAlt: 'BravoBall plan calendar: weeks of training, practice, game and recovery days, each week with its own focus, and today showing 2 of 5 drills done',
+      eyebrow: { icon: <CalendarIcon size={18} />, text: 'Calendar & progress' },
+      title: 'See Your Whole Plan',
+      description: 'Your plan calendar shows every training day, team practice, game and recovery day, and each week has its own focus. Tap a day to change it. Days you started show how far you got, and your streak grows every day you train.',
+      blobColor: '#FFF0E0',
       isReversed: true
     }
   ];
@@ -110,7 +123,8 @@ function App() {
               <>
                 <HeroSection>
                   <div>
-                    <MainHeading>Personalized drills. Any place, any equipment, on-demand!</MainHeading>
+                    <MainHeading>Your personal soccer training coach</MainHeading>
+                    <HeroSubheading>Training plans and drills built for your game. Any place, any equipment, with Bravo cheering you on.</HeroSubheading>
                     <DownloadButtons>
                       <GetStartedButton as="a" href="https://apps.apple.com/us/app/bravoball/id6746950846" target="_blank" rel="noopener noreferrer">Download for iOS</GetStartedButton>
                       <GetStartedButton as="a" href="https://play.google.com/store/apps/details?id=com.bravoball.app.bravoball_flutter" target="_blank" rel="noopener noreferrer">Download for Android</GetStartedButton>
@@ -128,6 +142,9 @@ function App() {
                       icon={benefit.icon}
                       title={benefit.title}
                       description={benefit.description}
+                      color={benefit.color}
+                      shade={benefit.shade}
+                      tint={benefit.tint}
                     />
                   ))}
                 </BenefitsSection>
@@ -137,8 +154,10 @@ function App() {
                     key={index}
                     imageSrc={feature.imageSrc}
                     imageAlt={feature.imageAlt}
+                    eyebrow={feature.eyebrow}
                     title={feature.title}
                     description={feature.description}
+                    blobColor={feature.blobColor}
                     isReversed={feature.isReversed}
                   />
                 ))}
@@ -282,12 +301,26 @@ const HeroSection = styled.div`
 `;
 
 const MainHeading = styled.h1`
-  font-size: 1.25rem;
+  font-size: 2rem;
   font-weight: 700;
   font-family: 'Poppins', sans-serif;
   color: #4b4b4b;
-  margin-bottom: 2rem;
+  margin-bottom: 0.75rem;
   line-height: 1.2;
+  text-align: center;
+
+  @media (max-width: 768px) {
+    font-size: 1.6rem;
+  }
+`;
+
+const HeroSubheading = styled.p`
+  font-size: 1.05rem;
+  font-family: 'Poppins', sans-serif;
+  color: #777;
+  line-height: 1.5;
+  max-width: 400px;
+  margin: 0 auto 2rem;
   text-align: center;
 `;
 
