@@ -15,7 +15,8 @@ which fetches the JSON file at runtime.
 
 ## Who links here
 
-- **BravoBall app**: Profile → Privacy Policy / Terms of Service open these URLs.
+- **BravoBall app**: from the app update that removes the in-app copies, Profile → Privacy Policy /
+  Terms of Service open these URLs. Older app versions still show their own built-in copy.
 - **Parental consent emails** (COPPA "email plus"): the backend links parents to its
   `PRIVACY_POLICY_URL` setting; set it to `https://www.bravoball.app/privacy/children`.
   When it is unset, the backend falls back to its own copy at `/parental-consent/privacy`.
