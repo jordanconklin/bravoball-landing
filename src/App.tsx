@@ -6,7 +6,7 @@ import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
 import { SignUpPage } from './SignUp';
 import { FeatureSection } from './components/FeatureSection';
 import { BenefitCard } from './components/BenefitCard';
-import { PathIcon, SessionIcon, FollowAlongIcon, CalendarIcon, PawIcon } from './components/Icons';
+import { PathIcon, SessionIcon, FollowAlongIcon, CalendarIcon } from './components/Icons';
 import PrivacyPolicy from './components/PrivacyPolicy';
 import ReleaseNotes from './components/ReleaseNotes';
 import DeleteAccountInfo from './components/DeleteAccountInfo';
@@ -90,15 +90,6 @@ function App() {
       description: 'Your plan calendar shows every training day, team practice, game and recovery day, and each week has its own focus. Tap a day to change it. Days you started show how far you got, and your streak grows every day you train.',
       blobColor: '#FFF0E0',
       isReversed: true
-    },
-    {
-      imageSrc: '/screens/profile.webp',
-      imageAlt: 'BravoBall profile screen with an avatar, username, saved drills and friends',
-      eyebrow: { icon: <PawIcon size={18} />, text: 'Your profile' },
-      title: 'Make It Yours',
-      description: 'Pick an avatar and username, keep your favorite drills in Saved Drills, add friends, and climb the leaderboard. Bravo the dog is with you the whole way, cheering on every session.',
-      blobColor: '#FFF3D1',
-      isReversed: false
     }
   ];
 

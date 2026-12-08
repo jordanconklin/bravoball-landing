@@ -62,14 +62,3 @@ export const CalendarIcon: React.FC<IconProps> = (props) => (
     <path d="M11.5 20l3 3 6-6" />
   </Svg>
 );
-
-// Paw print: Bravo the dog.
-export const PawIcon: React.FC<IconProps> = (props) => (
-  <Svg {...props}>
-    <path d="M16 15.5c-4 0-7.5 4.6-7.5 7.6 0 2.4 2 3.4 4 3.4 1.5 0 2.3-.8 3.5-.8s2 .8 3.5.8c2 0 4-1 4-3.4 0-3-3.5-7.6-7.5-7.6z" fill="currentColor" fillOpacity={0.25} />
-    <ellipse cx="11.5" cy="8.5" rx="2.2" ry="3" />
-    <ellipse cx="20.5" cy="8.5" rx="2.2" ry="3" />
-    <ellipse cx="5.8" cy="14.5" rx="2" ry="2.6" />
-    <ellipse cx="26.2" cy="14.5" rx="2" ry="2.6" />
-  </Svg>
-);
