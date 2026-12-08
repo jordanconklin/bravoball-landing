@@ -95,8 +95,25 @@ const ErrorWrapper = styled.div`
   flex-direction: column;
 `;
 
-// Renders a legal document (privacy policy, terms) from a JSON file in /public.
-// The JSON mirrors the in-app copy in the bravoball app repo.
+const EmailLink = styled.a`
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: #F6C356;
+  text-underline-offset: 2px;
+`;
+
+const EMAIL_PATTERN = /([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
+
+// Turns email addresses in plain legal text into mailto links.
+const withEmailLinks = (text: string): React.ReactNode[] =>
+  text.split(EMAIL_PATTERN).map((part, i) =>
+    i % 2 === 1 ? <EmailLink key={i} href={`mailto:${part}`}>{part}</EmailLink> : part
+  );
+
+// Renders a legal document (privacy policy, children's notice, terms) from a JSON
+// file in /public. These pages are the single source of truth: the BravoBall app
+// links to them instead of keeping its own copy. See PRIVACY_POLICY_SETUP.md.
 export const LegalDocumentPage: React.FC<LegalDocumentPageProps> = ({ title, source }) => {
   const [doc, setDoc] = useState<LegalDocument | null>(null);
   const [loading, setLoading] = useState(true);
@@ -149,7 +166,7 @@ export const LegalDocumentPage: React.FC<LegalDocumentPageProps> = ({ title, sou
       {doc.sections.map((section) => (
         <Section key={section.id}>
           {section.title && <SectionTitle>{section.title}</SectionTitle>}
-          <SectionContent>{section.content}</SectionContent>
+          <SectionContent>{withEmailLinks(section.content)}</SectionContent>
           {section.link && <SectionLink to={section.link.to}>{section.link.text}</SectionLink>}
         </Section>
       ))}
