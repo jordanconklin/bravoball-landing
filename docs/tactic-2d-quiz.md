@@ -128,6 +128,7 @@ from tactic_quiz_signups;
 | `quiz_start` | taps Start or Keep going | `day`, `resumed` |
 | `puzzle_answered` | picks an option (once per moment) | `day`, `puzzle_id`, `puzzle_index`, `role`, `option_id`, `shade`, `correct`, `time_ms` |
 | `day_complete` | answers the day's last moment | `day`, `score`, `out_of` |
+| `puzzle_fair_vote` | taps 👍 or 👎 on "Was this fair?" after a reveal (optional; tapping the same one again sends nothing, switching sends a new event) | `day`, `puzzle_id`, `vote` (`up`, `down`), `correct`, `changed` (`true` when it replaces an earlier vote) |
 | `watch_real_play_tap` | taps Watch the real play | `day`, `puzzle_id`, `answered` |
 | `share_tap` | taps Share my score | `day`, `score`, `method` (`native`, `clipboard`, `none`) |
 
@@ -215,6 +216,53 @@ FROM events
 WHERE event = 'signup'
 GROUP BY position, source
 ORDER BY signups DESC
+```
+
+**Share of 👎 per moment** ("Was this fair?"). One vote per person per moment: the latest counts, so a changed vote isn't counted twice. The last two columns split it by whether the player picked the pro's play.
+
+```sql
+WITH latest AS (
+  SELECT
+    person_id,
+    properties.puzzle_id AS moment,
+    argMax(properties.vote, timestamp) AS vote,
+    argMax(properties.correct, timestamp) AS correct
+  FROM events
+  WHERE event = 'puzzle_fair_vote' AND properties.quiz = 'tactic-2d-quiz'
+  GROUP BY person_id, moment
+)
+SELECT
+  moment,
+  count() AS votes,
+  countIf(vote = 'down') AS thumbs_down,
+  round(100 * thumbs_down / votes, 1) AS pct_down,
+  round(100 * countIf(vote = 'down' AND correct = false) / nullIf(countIf(correct = false), 0), 1) AS pct_down_when_wrong,
+  round(100 * countIf(vote = 'down' AND correct = true) / nullIf(countIf(correct = true), 0), 1) AS pct_down_when_right
+FROM latest
+GROUP BY moment
+ORDER BY pct_down DESC
+```
+
+**Share of 👎 overall** (same rule, all moments together)
+
+```sql
+WITH latest AS (
+  SELECT
+    person_id,
+    properties.puzzle_id AS moment,
+    argMax(properties.vote, timestamp) AS vote,
+    argMax(properties.correct, timestamp) AS correct
+  FROM events
+  WHERE event = 'puzzle_fair_vote' AND properties.quiz = 'tactic-2d-quiz'
+  GROUP BY person_id, moment
+)
+SELECT
+  count() AS votes,
+  countIf(vote = 'down') AS thumbs_down,
+  round(100 * thumbs_down / votes, 1) AS pct_down,
+  round(100 * countIf(vote = 'down' AND correct = false) / nullIf(countIf(correct = false), 0), 1) AS pct_down_when_wrong,
+  round(100 * countIf(vote = 'down' AND correct = true) / nullIf(countIf(correct = true), 0), 1) AS pct_down_when_right
+FROM latest
 ```
 
 ## Local run

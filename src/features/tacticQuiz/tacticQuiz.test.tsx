@@ -332,9 +332,20 @@ describe('screens', () => {
     const s = stories[0];
     const onAnswer = jest.fn();
     const onWatch = jest.fn();
+    const onFairVote = jest.fn();
     render(
-      <StoryPuzzleScreen day={1} stories={stories} progress={{ answers: {} }} onAnswer={onAnswer} onWatch={onWatch} onClose={() => {}} onFinish={() => {}} />
+      <StoryPuzzleScreen
+        day={1}
+        stories={stories}
+        progress={{ answers: {} }}
+        onAnswer={onAnswer}
+        onWatch={onWatch}
+        onFairVote={onFairVote}
+        onClose={() => {}}
+        onFinish={() => {}}
+      />
     );
+    expect(screen.queryByTestId('fair-vote')).not.toBeInTheDocument();
     expect(screen.getByTestId('bravo-bubble')).toHaveTextContent(s.question);
     const wrong = s.options.find((o) => o.id !== s.answer)!;
     const button = screen.getByTestId(`option-${wrong.id}`);
@@ -350,6 +361,12 @@ describe('screens', () => {
     expect(watch).toHaveAttribute('target', '_blank');
     fireEvent.click(watch);
     expect(onWatch).toHaveBeenCalledWith(s);
+    // "Was this fair?" shows with the reveal; optional, Next is right there.
+    expect(screen.getByTestId('fair-vote')).toHaveTextContent('Was this fair?');
+    expect(screen.getByTestId('fair-vote').textContent).not.toMatch(/[\u2013\u2014]/);
+    fireEvent.click(screen.getByLabelText('Not fair'));
+    expect(onFairVote).toHaveBeenCalledWith(s, 'down');
+    expect(screen.getByTestId('next-puzzle')).toBeEnabled();
   });
 
   test('the path shows today, a locked tomorrow and locked position paths', () => {
@@ -396,6 +413,35 @@ describe('whole page', () => {
     expect(screen.queryByTestId('path')).not.toBeInTheDocument();
     expect(getSignupId()).toBeNull();
     expect(window.location.search).toBe('');
+  });
+
+  test('"Was this fair?": one vote per moment, changeable, sent with the moment, day and result', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const analytics = require('./analytics');
+    const spy = jest.spyOn(analytics, 'track');
+    window.localStorage.clear();
+    api.fetchStartDate.mockResolvedValue(testDateString());
+    render(<TacticQuizPage />);
+    fireEvent.click(await screen.findByText('Start Day 1'));
+    const first = momentsForDay(1)[0];
+    const wrong = first.options.find((o) => o.id !== first.answer)!;
+    fireEvent.click(await screen.findByTestId(`option-${wrong.id}`));
+    fireEvent.click(await screen.findByLabelText('Not fair'));
+    fireEvent.click(screen.getByLabelText('Not fair')); // the same again: no new vote
+    expect(screen.getByTestId('fair-vote')).toHaveTextContent('Thanks for the vote!');
+    expect(screen.getByLabelText('Not fair')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByLabelText('Fair')); // changed their mind
+    const votes = spy.mock.calls.filter(([e]) => e === 'puzzle_fair_vote').map(([, p]) => p);
+    expect(votes).toEqual([
+      { day: 1, puzzle_id: first.id, vote: 'down', correct: false, changed: false },
+      { day: 1, puzzle_id: first.id, vote: 'up', correct: false, changed: true },
+    ]);
+    expect(loadProgress()['1'].votes).toEqual({ [first.id]: 'up' });
+    // Never blocks moving on.
+    fireEvent.click(screen.getByTestId('next-puzzle'));
+    expect(await screen.findByTestId(`option-${momentsForDay(1)[1].answer}`)).toBeInTheDocument();
+    spy.mockRestore();
+    window.localStorage.clear();
   });
 
   test('day 1 counts as finished on its last answer; then Bravo hops and day 2 is tomorrow', async () => {

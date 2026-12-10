@@ -7,8 +7,12 @@ export interface AnswerRecord {
   ms: number;
 }
 
+export type FairVote = 'up' | 'down';
+
 export interface DayProgress {
   answers: Record<string, AnswerRecord>;
+  /** "Was this fair?" per moment: the latest tap counts. */
+  votes?: Record<string, FairVote>;
   completedAt?: string;
   /** Bravo's hop to the next level has played once. */
   hopShown?: boolean;
@@ -88,6 +92,24 @@ export function recordAnswer(day: number, puzzleId: string, answer: AnswerRecord
   const next = { ...progress, [day]: { ...current, answers: { ...current.answers, [puzzleId]: answer } } };
   writeJson(PROGRESS_KEY, next);
   return next;
+}
+
+/**
+ * Stores this browser's "Was this fair?" vote on a moment. Changing it is
+ * fine; tapping the same vote again changes nothing (changed: false).
+ */
+export function recordFairVote(
+  day: number,
+  puzzleId: string,
+  vote: FairVote
+): { progress: Progress; changed: boolean; previous: FairVote | null } {
+  const progress = loadProgress();
+  const current = dayProgress(progress, day);
+  const previous = current.votes?.[puzzleId] ?? null;
+  if (previous === vote) return { progress, changed: false, previous };
+  const next = { ...progress, [day]: { ...current, votes: { ...current.votes, [puzzleId]: vote } } };
+  writeJson(PROGRESS_KEY, next);
+  return { progress: next, changed: true, previous };
 }
 
 export function markDayComplete(day: number, now: Date = new Date()): Progress {

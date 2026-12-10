@@ -13,6 +13,7 @@ export type QuizEvent =
   | 'day_visit'
   | 'quiz_start'
   | 'puzzle_answered'
+  | 'puzzle_fair_vote'
   | 'day_complete'
   | 'watch_real_play_tap'
   | 'share_tap';

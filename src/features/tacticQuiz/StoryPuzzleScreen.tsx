@@ -3,7 +3,7 @@ import styled from '@emotion/styled';
 import { motion } from 'framer-motion';
 import { watchUrl } from './moments';
 import { frameView, lerpView, PITCH, ViewBox } from './pitchArt';
-import { AnswerRecord, DayProgress } from './progress';
+import { AnswerRecord, DayProgress, FairVote } from './progress';
 import { BEAT_FADE_IN, Shade, Story, StoryModel } from './story';
 import { StoryPitch } from './StoryPitch';
 import { C, ChunkyButton, IconButton, ProgressFill, ProgressTrack } from './ui';
@@ -37,11 +37,13 @@ interface Props {
   progress: DayProgress;
   onAnswer: (story: Story, index: number, answer: StoryAnswer) => void;
   onWatch: (story: Story) => void;
+  /** "Was this fair?" (optional; never blocks moving on). */
+  onFairVote: (story: Story, vote: FairVote) => void;
   onClose: () => void;
   onFinish: () => void;
 }
 
-export function StoryPuzzleScreen({ day, stories, progress, onAnswer, onWatch, onClose, onFinish }: Props) {
+export function StoryPuzzleScreen({ day, stories, progress, onAnswer, onWatch, onFairVote, onClose, onFinish }: Props) {
   const firstOpen = useMemo(() => {
     const i = stories.findIndex((s) => !progress.answers[s.id]);
     return i === -1 ? stories.length - 1 : i;
@@ -93,6 +95,8 @@ export function StoryPuzzleScreen({ day, stories, progress, onAnswer, onWatch, o
         saved={progress.answers[story.id] as StoryAnswer | undefined}
         onAnswer={onAnswer}
         onWatch={onWatch}
+        vote={progress.votes?.[story.id] ?? null}
+        onFairVote={onFairVote}
         onNext={() => (index === stories.length - 1 ? onFinish() : setIndex(index + 1))}
       />
     </Wrap>
@@ -106,10 +110,12 @@ interface PlayerProps {
   saved?: StoryAnswer;
   onAnswer: Props['onAnswer'];
   onWatch: Props['onWatch'];
+  vote: FairVote | null;
+  onFairVote: Props['onFairVote'];
   onNext: () => void;
 }
 
-function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, onNext }: PlayerProps) {
+function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, vote, onFairVote, onNext }: PlayerProps) {
   const model = useMemo(() => new StoryModel(story), [story]);
   const [chosenId, setChosenId] = useState<string | null>(saved?.optionId ?? null);
   // The reveal plays once the pick is in and the run-in has finished.
@@ -382,6 +388,22 @@ function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, onNext }
           </Lesson>
           <Why>{story.explanation}</Why>
           <RealPlay>{story.realPlay}</RealPlay>
+          <FairRow data-testid="fair-vote">
+            <FairQuestion>{vote ? 'Thanks for the vote!' : 'Was this fair?'}</FairQuestion>
+            {(['up', 'down'] as const).map((v) => (
+              <FairButton
+                key={v}
+                type="button"
+                aria-label={v === 'up' ? 'Fair' : 'Not fair'}
+                aria-pressed={vote === v}
+                data-testid={`fair-${v}`}
+                onClick={() => onFairVote(story, v)}
+                style={vote === v ? { borderColor: v === 'up' ? C.green : C.red, background: v === 'up' ? '#EEF9E2' : '#FFECEB' } : undefined}
+              >
+                <span aria-hidden="true">{v === 'up' ? '👍' : '👎'}</span>
+              </FairButton>
+            ))}
+          </FairRow>
           <Buttons>
             <WatchLink href={watchUrl(story)} target="_blank" rel="noopener noreferrer" onClick={() => onWatch(story)} data-testid="watch-real-play">
               <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
@@ -702,6 +724,35 @@ const RealPlay = styled.p`
   background: #fff8e1;
   line-height: 1.45;
   font-size: 0.95rem;
+`;
+
+const FairRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+`;
+
+const FairQuestion = styled.span`
+  flex: 1;
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: ${C.textSecondary};
+`;
+
+const FairButton = styled.button`
+  width: 52px;
+  height: 44px;
+  border-radius: 14px;
+  border: 2px solid ${C.border};
+  background: ${C.surface};
+  font-size: 1.25rem;
+  cursor: pointer;
+  box-shadow: 0 3px 0 ${C.border};
+  &:active {
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 ${C.border};
+  }
 `;
 
 const Buttons = styled.div`

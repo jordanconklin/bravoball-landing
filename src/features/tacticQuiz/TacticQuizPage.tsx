@@ -7,6 +7,7 @@ import { Phase, phaseFor, testDateString } from './dayclock';
 import { DayCompleteScreen } from './DayCompleteScreen';
 import { PathScreen } from './PathScreen';
 import {
+  FairVote,
   Utm,
   clearTestStorage,
   dayProgress,
@@ -17,6 +18,7 @@ import {
   markHopShown,
   recordAnswer,
   recordDayVisit,
+  recordFairVote,
   setSignupId,
   storeUtmIfFirst,
   totalCorrect,
@@ -166,6 +168,25 @@ export default function TacticQuizPage() {
     [day]
   );
 
+  // "Was this fair?": optional, one vote per moment per browser, changeable.
+  // Identity is PostHog's usual (signup_hash only, never the raw id).
+  const handleFairVote = useCallback(
+    (story: Story, vote: FairVote) => {
+      const { progress: next, changed, previous } = recordFairVote(day, story.id, vote);
+      if (!changed) return;
+      const answer = dayProgress(next, day).answers[story.id];
+      track('puzzle_fair_vote', {
+        day,
+        puzzle_id: story.id,
+        vote,
+        correct: answer ? answer.correct : null,
+        changed: previous != null,
+      });
+      setProgress(next);
+    },
+    [day]
+  );
+
   const handleFinish = useCallback(() => setView('path'), []);
 
   if (phase.kind === 'loading') return <Shell />;
@@ -230,6 +251,7 @@ export default function TacticQuizPage() {
           progress={today}
           onAnswer={handleAnswer}
           onWatch={(p) => track('watch_real_play_tap', { day, puzzle_id: p.id, answered: !!today.answers[p.id] })}
+          onFairVote={handleFairVote}
           onClose={() => setView('path')}
           onFinish={handleFinish}
         />
