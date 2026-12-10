@@ -1,0 +1,19 @@
+{
+  "note": "Rewording for the web test: club names, kit colours and anything else that identifies a team or player become neutral team words. Keyed by story id; each entry names the field, a SHA-256 of the app's original line (so a changed line is caught) and the web line. Positions, timing and the answer never change. The importer fails if a banned name is left anywhere.",
+  "stories": {
+    "km32-find-the-free-man": [
+      {
+        "field": "bravo.red",
+        "originalSha256": "ccfebdd35c6eee0bef5e62f60af021f2a914ec956d7c34c13bfc3c4f6c027477",
+        "text": "That one runs into defenders."
+      }
+    ],
+    "km36-down-the-line": [
+      {
+        "field": "options[2].why",
+        "originalSha256": "1ac34383b39ea19f23e96be76ea1a0d58fa71c99c7a216225b2dde8436ffd2c6",
+        "text": "Safe, but the break stalls and they get men back."
+      }
+    ]
+  }
+}

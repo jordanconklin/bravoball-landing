@@ -1,0 +1,283 @@
+import React from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import fs from 'fs';
+import path from 'path';
+import { scrubProps } from './analytics';
+import { isLiveHost, PUZZLES_PER_DAY, TOTAL_DAYS } from './config';
+import { dayNumber, phaseFor, testDateString } from './dayclock';
+import { ALL_MOMENTS, momentsForDay, watchUrl } from './moments';
+import { PathScreen } from './PathScreen';
+import { loadProgress, markDayComplete, recordAnswer, recordDayVisit, streak } from './progress';
+import { shareText } from './share';
+import { SignupScreen } from './SignupScreen';
+import { StoryClock, StoryModel, Track } from './story';
+import { StoryPuzzleScreen } from './StoryPuzzleScreen';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { findBanned } = require('../../../scripts/tactic-quiz/bannedNames');
+
+const here = __dirname;
+const read = (p: string) => fs.readFileSync(path.join(here, p), 'utf8');
+const featureSources = () =>
+  fs
+    .readdirSync(here)
+    .filter((f) => /\.(ts|tsx)$/.test(f))
+    .map((f) => ({ f, text: read(f) }));
+
+beforeAll(() => {
+  if (!window.requestAnimationFrame) {
+    Object.assign(window, {
+      requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 16),
+      cancelAnimationFrame: (id: number) => clearTimeout(id),
+    });
+  }
+});
+beforeEach(() => window.localStorage.clear());
+
+describe('key moments data', () => {
+  test('every moment has 4 options, one answer, and the answer is the green one', () => {
+    expect(ALL_MOMENTS.length).toBeGreaterThanOrEqual(20);
+    expect(new Set(ALL_MOMENTS.map((s) => s.id)).size).toBe(ALL_MOMENTS.length);
+    for (const s of ALL_MOMENTS) {
+      expect(s.options).toHaveLength(4);
+      const answer = s.options.find((o) => o.id === s.answer);
+      expect(answer?.shade).toBe('green');
+    }
+  });
+
+  test('days take 5 moments each, in order; days without enough are empty (coming soon)', () => {
+    expect(TOTAL_DAYS).toBe(7);
+    expect(PUZZLES_PER_DAY).toBe(5);
+    const n = ALL_MOMENTS.length;
+    for (let d = 1; d <= TOTAL_DAYS; d++) {
+      expect(momentsForDay(d)).toHaveLength(Math.max(0, Math.min(PUZZLES_PER_DAY, n - (d - 1) * PUZZLES_PER_DAY)));
+    }
+    expect(momentsForDay(1)[0]).toBe(ALL_MOMENTS[0]);
+    expect(momentsForDay(2)[0]).toBe(ALL_MOMENTS[5]);
+    expect(momentsForDay(0)).toEqual([]);
+    expect(momentsForDay(8)).toEqual([]);
+  });
+
+  test('no team, player or data-provider names anywhere in the quiz', () => {
+    const texts = [read('data/key-moments.json'), ...featureSources().map((s) => s.text)];
+    for (const text of texts) expect(findBanned(text)).toEqual([]);
+  });
+
+  test('author notes and measurement logs are not shipped', () => {
+    const data = read('data/key-moments.json');
+    for (const field of ['"picked"', '"handFixes"', '"estWhy"', '"clip"']) expect(data).not.toContain(field);
+  });
+
+  test('player-facing copy has no em or en dashes', () => {
+    const dash = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
+    expect(dash.test(read('data/key-moments.json'))).toBe(false);
+    for (const { f, text } of featureSources()) expect({ f, dash: dash.test(text) }).toEqual({ f, dash: false });
+    expect(dash.test(fs.readFileSync(path.join(here, '../../../api/_lib/tacticQuizEmail.js'), 'utf8'))).toBe(false);
+  });
+
+  test('watch link opens the video where the app opens it (clipFrom)', () => {
+    const s = ALL_MOMENTS[0];
+    const url = new URL(watchUrl(s));
+    expect(url.searchParams.get('t')).toBe(String(Math.floor(s.source.clipFrom)));
+    expect(url.searchParams.get('v')).toBeTruthy();
+  });
+});
+
+describe('story engine (port of the app)', () => {
+  test('a track passes through its keys; an authored one starts and ends at rest', () => {
+    const tr = new Track(
+      [
+        [0, 0, 0],
+        [1, 10, 0],
+        [2, 10, 10],
+      ],
+      false
+    );
+    expect(tr.at(0)).toEqual([0, 0]);
+    expect(tr.at(1)[0]).toBeCloseTo(10);
+    expect(tr.at(2)).toEqual([10, 10]);
+    expect(tr.velocity(0.0001)[0]).toBeCloseTo(0, 1);
+    expect(tr.at(5)).toEqual([10, 10]);
+  });
+
+  test('slow motion and pauses stretch wall time; story and wall time round-trip', () => {
+    const c = new StoryClock(0, 4, [[1, 2, 0.5]], [{ at: 3, length: 0.5 }]);
+    expect(c.wallDuration).toBeCloseTo(1 + 2 + 1 + 0.5 + 1);
+    expect(c.storyAt(c.wallAt(2.5))).toBeCloseTo(2.5);
+    expect(c.storyAt(4.2)).toBeCloseTo(3); // inside the pause
+  });
+
+  test('every moment starts where its players stand, and every day plays through', () => {
+    for (const s of ALL_MOMENTS) {
+      const m = new StoryModel(s);
+      for (const p of s.players) {
+        const at = m.playerAt(p.id, 0);
+        expect(Math.hypot(at[0] - p.x, at[1] - p.y)).toBeLessThan(0.15);
+      }
+      expect(m.revealClock.wallDuration).toBeGreaterThan(0);
+      for (let w = 0; w <= m.revealClock.wallDuration; w += 0.25) {
+        const b = m.ballAt(m.revealClock.storyAt(w));
+        expect(Number.isFinite(b[0]) && Number.isFinite(b[1])).toBe(true);
+      }
+    }
+  });
+});
+
+describe('start switch and days', () => {
+  test('signup until the start date, then days 1 to 7, then ended', () => {
+    expect(phaseFor(null, '2026-12-14')).toEqual({ kind: 'signup' });
+    expect(phaseFor('not a date', '2026-12-14')).toEqual({ kind: 'signup' });
+    expect(phaseFor('2026-12-14', '2026-12-13')).toEqual({ kind: 'signup' });
+    expect(phaseFor('2026-12-14', '2026-12-14')).toEqual({ kind: 'quiz', day: 1 });
+    expect(phaseFor('2026-12-14', '2026-12-20')).toEqual({ kind: 'quiz', day: 7 });
+    expect(phaseFor('2026-12-14', '2026-12-21')).toEqual({ kind: 'ended' });
+    expect(dayNumber('2026-12-30', '2027-01-02')).toBe(4);
+  });
+
+  test('everyone shares one clock: the date is New York time wherever you are', () => {
+    // 03:00 UTC on the 15th is still the 14th in New York.
+    expect(testDateString(new Date('2026-12-15T03:00:00Z'))).toBe('2026-12-14');
+    expect(testDateString(new Date('2026-12-15T13:00:00Z'))).toBe('2026-12-15');
+  });
+
+  test('no host is live unless the live host is set (previews never write)', () => {
+    expect(isLiveHost('www.example.com')).toBe(false);
+  });
+});
+
+describe('progress and analytics', () => {
+  test('the first answer counts and streaks count finished days', () => {
+    recordAnswer(1, 'x', { optionId: 'a', correct: true, ms: 10 });
+    recordAnswer(1, 'x', { optionId: 'b', correct: false, ms: 20 });
+    expect(loadProgress()['1'].answers.x.optionId).toBe('a');
+    markDayComplete(1);
+    markDayComplete(2);
+    expect(streak(loadProgress(), 2)).toBe(2);
+    expect(streak(loadProgress(), 4)).toBe(0);
+  });
+
+  test('a visit on a later day is a return visit', () => {
+    expect(recordDayVisit(1)).toEqual({ firstToday: true, isReturn: false, firstDay: 1 });
+    expect(recordDayVisit(1).firstToday).toBe(false);
+    expect(recordDayVisit(2)).toEqual({ firstToday: true, isReturn: true, firstDay: 1 });
+  });
+
+  test('analytics props never carry an email', () => {
+    expect(scrubProps({ email: 'a@b.co', day: 1, note: 'ok' })).toEqual({ day: 1, note: 'ok' });
+  });
+
+  test('share text has the score and a clean link, nothing personal', () => {
+    momentsForDay(1).forEach((s, i) => recordAnswer(1, s.id, { optionId: 'a', correct: i < 3, ms: 1 }));
+    const text = shareText(loadProgress(), 1, 'https://example.test/tactic-2d-quiz');
+    expect(text).toContain('Day 1: 3/5');
+    expect(text).toContain('🟩🟩🟩🟥🟥');
+    expect(text).not.toContain('@');
+    expect(text.split('\n').pop()).toBe('https://example.test/tactic-2d-quiz');
+  });
+});
+
+describe('screens', () => {
+  test('signup is refused without the 13+ box, then sent with it', async () => {
+    const onSubmit = jest.fn().mockResolvedValue('created');
+    render(<SignupScreen onSubmit={onSubmit} />);
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'player@example.com' } });
+    fireEvent.change(screen.getByLabelText('Your position'), { target: { value: 'CM' } });
+    fireEvent.click(screen.getByTestId('join'));
+    expect(await screen.findByTestId('signup-error')).toHaveTextContent('13 or older');
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('age-check'));
+    fireEvent.click(screen.getByTestId('join'));
+    await screen.findByTestId('signup-confirmation');
+    expect(onSubmit).toHaveBeenCalledWith({ email: 'player@example.com', position: 'CM', isThirteenOrOlder: true });
+    expect(screen.getByText(/We'll email you when it starts/)).toBeInTheDocument();
+  });
+
+  test('an address already signed up gets the same answer (no way to check who joined)', async () => {
+    render(<SignupScreen onSubmit={jest.fn().mockResolvedValue('exists')} />);
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'player@example.com' } });
+    fireEvent.change(screen.getByLabelText('Your position'), { target: { value: 'CM' } });
+    fireEvent.click(screen.getByTestId('age-check'));
+    fireEvent.click(screen.getByTestId('join'));
+    expect(await screen.findByText("You're in!")).toBeInTheDocument();
+  });
+
+  test('a key moment: one answer even on a double tap, then the grades and the real play link', async () => {
+    const stories = momentsForDay(1);
+    const s = stories[0];
+    const onAnswer = jest.fn();
+    const onWatch = jest.fn();
+    render(
+      <StoryPuzzleScreen day={1} stories={stories} progress={{ answers: {} }} onAnswer={onAnswer} onWatch={onWatch} onClose={() => {}} onFinish={() => {}} />
+    );
+    expect(screen.getByTestId('bravo-bubble')).toHaveTextContent(s.question);
+    const wrong = s.options.find((o) => o.id !== s.answer)!;
+    const button = screen.getByTestId(`option-${wrong.id}`);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith(s, 0, expect.objectContaining({ optionId: wrong.id, correct: false, shade: wrong.shade }));
+    expect(await screen.findByTestId(`grade-${s.answer}`)).toHaveTextContent('What the pro did');
+    expect(screen.getByTestId(`grade-${wrong.id}`)).toHaveTextContent('Your pick');
+    expect(screen.getByTestId('bravo-bubble')).toHaveTextContent(s.bravo[wrong.shade] ?? '');
+    const watch = screen.getByTestId('watch-real-play');
+    expect(watch).toHaveAttribute('href', watchUrl(s));
+    expect(watch).toHaveAttribute('target', '_blank');
+    fireEvent.click(watch);
+    expect(onWatch).toHaveBeenCalledWith(s);
+  });
+
+  test('the path shows today, a locked tomorrow and locked position paths', () => {
+    render(<PathScreen day={1} progress={{}} hop={false} onHopDone={() => {}} onStart={() => {}} onShowDone={() => {}} />);
+    expect(screen.getByTestId('path-cta')).toHaveTextContent('Start Day 1');
+    for (const code of ['GK', 'CB', 'FB', 'DM', 'CM', 'AM', 'W', 'ST']) {
+      expect(screen.getByTestId(`locked-path-${code}`)).toHaveAttribute('aria-label', expect.stringContaining('locked'));
+    }
+    expect(screen.getByTestId('level-1')).toHaveAttribute('aria-label', 'Day 1, today');
+    expect(screen.getByTestId('level-2')).toHaveAttribute('aria-label', 'Day 2, locked');
+  });
+
+  test('a day without its key moments yet says coming soon and cannot start', () => {
+    const empty = Array.from({ length: TOTAL_DAYS }, (_, i) => i + 1).find((d) => momentsForDay(d).length === 0);
+    if (!empty) return; // every day has its moments
+    render(<PathScreen day={empty} progress={{}} hop={false} onHopDone={() => {}} onStart={() => {}} onShowDone={() => {}} />);
+    expect(screen.getByTestId('path-cta')).toHaveTextContent(`Day ${empty} plays are coming soon`);
+    expect(screen.getByTestId('path-cta')).toBeDisabled();
+    expect(screen.getByTestId(`level-${empty}`)).toHaveAttribute('aria-label', `Day ${empty}, soon`);
+  });
+});
+
+jest.mock('./api', () => ({
+  ...jest.requireActual('./api'),
+  fetchStartDate: jest.fn(),
+  createSignup: jest.fn(),
+}));
+
+describe('whole page', () => {
+  const api = jest.requireMock('./api') as { fetchStartDate: jest.Mock };
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const TacticQuizPage = require('./TacticQuizPage').default;
+
+  test('shows only the join form before the start date', async () => {
+    api.fetchStartDate.mockResolvedValue(null);
+    render(<TacticQuizPage />);
+    expect(await screen.findByText('Can you read the game?')).toBeInTheDocument();
+    expect(screen.queryByTestId('path')).not.toBeInTheDocument();
+  });
+
+  test('day 1 counts as finished on its last answer; then Bravo hops and day 2 is tomorrow', async () => {
+    api.fetchStartDate.mockResolvedValue(testDateString());
+    render(<TacticQuizPage />);
+    fireEvent.click(await screen.findByText('Start Day 1'));
+    const day = momentsForDay(1);
+    for (let i = 0; i < day.length; i++) {
+      fireEvent.click(await screen.findByTestId(`option-${day[i].answer}`));
+      if (i < day.length - 1) fireEvent.click(await screen.findByTestId('next-puzzle'));
+    }
+    // Finished without tapping "Finish day".
+    expect(loadProgress()['1'].completedAt).toBeTruthy();
+    fireEvent.click(await screen.findByTestId('next-puzzle'));
+    expect(await screen.findByTestId('bravo')).toBeInTheDocument();
+    expect(await screen.findByTestId('tomorrow', {}, { timeout: 6000 })).toHaveTextContent('Day 2 unlocks tomorrow');
+    expect(screen.getByText('pro moves today').parentElement).toHaveTextContent(`${day.length} / ${day.length}`);
+  }, 20000);
+});

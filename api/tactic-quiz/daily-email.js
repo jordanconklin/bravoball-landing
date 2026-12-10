@@ -1,0 +1,39 @@
+// Vercel cron (see vercel.json): the tactics quiz daily reminder.
+// Dry run unless TACTIC_QUIZ_EMAIL_ENABLED=true. ?dry_run=1 forces a dry run.
+const { createClient } = require('@supabase/supabase-js');
+const { resendBatchSender, runDailyEmail, supabaseStore } = require('../_lib/tacticQuizEmail');
+// The page's key moments, so a day with none yet gets no email.
+const moments = require('../../src/features/tacticQuiz/data/key-moments.json');
+
+module.exports = async function handler(req, res) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) {
+    res.status(500).json({ error: 'CRON_SECRET is not set' });
+    return;
+  }
+  if (req.headers.authorization !== `Bearer ${secret}`) {
+    res.status(401).json({ error: 'unauthorized' });
+    return;
+  }
+  const url = process.env.SUPABASE_URL || process.env.REACT_APP_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) {
+    res.status(500).json({ error: 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set' });
+    return;
+  }
+  const sb = createClient(url, serviceKey, { auth: { persistSession: false } });
+  const forceDryRun = String((req.query && req.query.dry_run) || '') === '1';
+  try {
+    const result = await runDailyEmail({
+      env: process.env,
+      store: supabaseStore(sb),
+      sendBatch: process.env.RESEND_API_KEY ? resendBatchSender(process.env.RESEND_API_KEY) : null,
+      forceDryRun,
+      momentCount: moments.stories.length,
+    });
+    res.status(200).json(result);
+  } catch (err) {
+    console.error('[tactic-quiz email] failed:', err && err.message);
+    res.status(500).json({ error: 'daily email failed', detail: err && err.message });
+  }
+};

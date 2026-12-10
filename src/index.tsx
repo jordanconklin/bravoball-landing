@@ -1,15 +1,26 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import './index.css';
 import App from './App';
 import reportWebVitals from './reportWebVitals';
+
+// The one-week tactics quiz test runs full screen, without the site's nav and
+// footer, and loads in its own chunk so the landing page stays as it was.
+const TacticQuizPage = React.lazy(() => import('./features/tacticQuiz/TacticQuizPage'));
+const isTacticQuiz = /^\/tactic-2d-quiz\/?$/.test(window.location.pathname);
 
 const root = ReactDOM.createRoot(
   document.getElementById('root') as HTMLElement
 );
 root.render(
   <React.StrictMode>
-    <App />
+    {isTacticQuiz ? (
+      <Suspense fallback={null}>
+        <TacticQuizPage />
+      </Suspense>
+    ) : (
+      <App />
+    )}
   </React.StrictMode>
 );
 
