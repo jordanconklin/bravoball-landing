@@ -24,11 +24,23 @@ let ready = false;
 const key = () => process.env.REACT_APP_POSTHOG_WEB_QUIZ_KEY;
 const host = () => process.env.REACT_APP_POSTHOG_WEB_QUIZ_HOST || 'https://us.i.posthog.com';
 
-// A raw row id (a uuid) anywhere in a value. The hash is 64 hex characters
-// with no dashes, so it never matches.
+// A uuid anywhere in a value. Used only on this page's own props (scrubProps):
+// PostHog's own ids (distinct_id, $device_id, $session_id, $window_id) are
+// uuids too and must stay. The hash is 64 hex characters, so it never matches.
 const RAW_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
-/** Drops anything that looks like an email or a raw row id, as a last guard. */
+// The raw row ids this page has seen (lower case). PostHog's final filter
+// drops any property holding one of these exactly, and nothing else.
+const rawIds = new Set<string>();
+
+function holdsRawId(value: unknown): boolean {
+  if (typeof value !== 'string' || rawIds.size === 0) return false;
+  const v = value.toLowerCase();
+  for (const id of Array.from(rawIds)) if (v.includes(id)) return true;
+  return false;
+}
+
+/** This page's own props: drops anything that looks like an email or a row id. */
 export function scrubProps(props: Props): Props {
   const out: Props = {};
   for (const [k, v] of Object.entries(props)) {
@@ -61,6 +73,7 @@ export async function hashSignupId(signupId: string): Promise<string | null> {
  * visitUtm: this visit's link, e.g. utm_content=day2 from a reminder email.
  */
 export function initAnalytics(firstUtm: Utm, visitUtm: Utm, signupId: string | null) {
+  if (signupId) rawIds.add(signupId.toLowerCase());
   const k = key();
   // Previews and local copies never send events into the decision numbers.
   if (ready || !k || !isLiveHost()) return;
@@ -73,15 +86,16 @@ export function initAnalytics(firstUtm: Utm, visitUtm: Utm, signupId: string | n
     disable_surveys: true,
     persistence: 'localStorage+cookie',
     person_profiles: 'always',
-    // Keep query strings out of the URL props, and never let a raw row id
-    // through on any property.
+    // Keep query strings out of the URL props. Last guard: drop any property
+    // holding this browser's raw row id. Only that exact id: PostHog's own
+    // uuid ids (distinct_id and the rest) are left alone.
     sanitize_properties: (properties) => {
       for (const prop of ['$current_url', '$referrer', '$initial_current_url', '$initial_referrer']) {
         const value = properties[prop];
         if (typeof value === 'string') properties[prop] = value.split('?')[0];
       }
       for (const [prop, value] of Object.entries(properties)) {
-        if (typeof value === 'string' && RAW_ID.test(value)) delete properties[prop];
+        if (holdsRawId(value)) delete properties[prop];
       }
       return properties;
     },
@@ -96,6 +110,7 @@ export function initAnalytics(firstUtm: Utm, visitUtm: Utm, signupId: string | n
 
 /** Ties this browser to the signup, by the hash of its row id only. */
 export async function identifySignup(signupId: string): Promise<void> {
+  rawIds.add(signupId.toLowerCase());
   if (!ready) return;
   const hash = await hashSignupId(signupId);
   if (!hash) return;

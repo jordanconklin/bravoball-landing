@@ -240,6 +240,61 @@ describe('analytics never sees the raw row id', () => {
     expect(urlProps).toEqual({ $current_url: 'https://x.test/tactic-2d-quiz', day: 1 });
   });
 
+  test('real posthog-js: PostHog keeps its own ids, the raw row id never goes out', async () => {
+    const env = { ...process.env };
+    process.env.REACT_APP_POSTHOG_WEB_QUIZ_KEY = 'phc_test_local';
+    process.env.REACT_APP_TACTIC_QUIZ_LIVE_HOST = window.location.hostname;
+    let a: typeof import('./analytics') | undefined;
+    let ph: { set_config: (c: object) => void; register: (p: object) => void } | undefined;
+    jest.isolateModules(() => {
+      jest.dontMock('posthog-js');
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      a = require('./analytics');
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      ph = require('posthog-js').default;
+    });
+    const analytics = a!;
+    const posthog = ph!;
+    const events: { event: string; properties: Record<string, unknown> }[] = [];
+    try {
+      analytics.initAnalytics({ utm_source: 'email' }, {}, null);
+      // Catch each event as it would go out (after sanitize_properties), and
+      // send nothing.
+      posthog.set_config({
+        before_send: (ev: { event: string; properties: Record<string, unknown> } | null) => {
+          if (ev) events.push(ev);
+          return null;
+        },
+      });
+      // An anonymous visitor first: the day-2 return metric needs distinct_id.
+      analytics.track('day_visit', { day: 1, is_return: false, first_day: 1 });
+      // Then a signup, and something that slips the raw id past the page's
+      // own props (straight into PostHog): the last guard drops it.
+      await analytics.identifySignup(RAW);
+      posthog.register({ leaked: RAW, leaked_url: `https://x.test/?u=${RAW.toLowerCase()}` });
+      analytics.track('signup', { position: 'CM', signup_id: RAW });
+      analytics.track('day_visit', { day: 2, is_return: true, first_day: 1 });
+    } finally {
+      process.env = env;
+    }
+    const custom = events.filter((e) => ['day_visit', 'signup'].includes(e.event));
+    expect(custom.map((e) => e.event)).toEqual(['day_visit', 'signup', 'day_visit']);
+    const uuid = /^[0-9a-f-]{36}$/i;
+    for (const e of custom) {
+      for (const prop of ['distinct_id', '$device_id', '$session_id', '$window_id']) {
+        expect(typeof e.properties[prop]).toBe('string');
+      }
+    }
+    // Anonymous: PostHog's own uuid. After signup: the hash.
+    expect(custom[0].properties.distinct_id).toMatch(uuid);
+    expect(custom[1].properties.distinct_id).toBe(HASH);
+    expect(custom[2].properties.distinct_id).toBe(HASH);
+    expect(custom[2].properties.signup_hash).toBe(HASH);
+    expect(custom[2].properties.leaked).toBeUndefined();
+    expect(custom[2].properties.leaked_url).toBeUndefined();
+    expect(JSON.stringify(events).toLowerCase()).not.toContain(RAW.toLowerCase());
+  });
+
   test('the hash matches Postgres encode(sha256(id::text::bytea), hex)', async () => {
     const { hashSignupId } = jest.requireActual('./analytics') as typeof import('./analytics');
     expect(await hashSignupId(RAW)).toBe(HASH);

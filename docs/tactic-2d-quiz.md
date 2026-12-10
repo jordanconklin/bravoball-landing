@@ -32,7 +32,7 @@ None of this has been created. Do it in this order.
 ### 1. Supabase table (landing project, not the app's database)
 
 1. In Vercel, check that `REACT_APP_SUPABASE_URL` for this site points at the **landing** Supabase project (the one with `mental_quiz_sessions`), not the BravoBall app's production database.
-2. In that project's SQL editor, paste and run `supabase/migrations/20261209120000_create_tactic_quiz_tables.sql`. (Run only this file: the older `20260326103700_revert_waitlist_changes.sql` fails on a fresh database because it drops a policy on a table that was never created.)
+2. In that project's SQL editor, paste and run `supabase/migrations/20261209120000_create_tactic_quiz_tables.sql`, then `supabase/migrations/20261209180000_tactic_quiz_email_send_status.sql` (the send log's `status` column and later fixes; safe to run again). If the first file was already applied, run only the second. (Run only these two: the older `20260326103700_revert_waitlist_changes.sql` fails on a fresh database because it drops a policy on a table that was never created.)
 3. Copy the project's **service role key** (Settings, API). It goes in Vercel as `SUPABASE_SERVICE_ROLE_KEY` only. Never give it a `REACT_APP_` name, or it ships to every browser.
 
 What the anon key (the page) can do: add a signup and read the start date. It can't read emails, change the start date or read the send log. Because the anon key is public, a script could still add rows directly, so the table caps signups at 120 per 10 minutes and 2,000 in total (the server sets each row's time, so the cap can't be dodged). Check the dry-run count (step 6) before approving a send.
@@ -220,7 +220,7 @@ ORDER BY signups DESC
 ## Local run
 
 ```bash
-supabase start            # run with only the new migration if the old one fails
+supabase start            # run with only the two tactic quiz migrations if the old one fails
 npm start                 # http://localhost:3000/tactic-2d-quiz
 ```
 

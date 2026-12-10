@@ -89,15 +89,11 @@ to anon
 using (true);
 
 -- One row per reminder, claimed just before sending, so a retried or
--- overlapping cron never emails anyone twice. status: 'claimed' (being sent;
--- freed only if Resend refuses), 'sent', 'failed' (Resend refused this
--- address, nothing sent), 'unknown' (no clear answer; never retried).
+-- overlapping cron never emails anyone twice.
 -- No policies: only the server (service role) reads or writes it.
 create table if not exists public.tactic_quiz_email_sends (
   signup_id uuid not null references public.tactic_quiz_signups (id) on delete cascade,
   day integer not null check (day between 1 and 14),
-  status text not null default 'claimed'
-    check (status in ('claimed', 'sent', 'failed', 'unknown')),
   resend_id text,
   sent_at timestamptz not null default timezone('utc', now()),
   primary key (signup_id, day)
