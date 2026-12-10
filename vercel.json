@@ -1,8 +1,8 @@
 {
   "crons": [
     {
-      "path": "/api/tactic-quiz/daily-email",
-      "schedule": "0 13 * * *"
+      "path": "/api/tactic-quiz/reminders",
+      "schedule": "0 * * * *"
     }
   ]
 }

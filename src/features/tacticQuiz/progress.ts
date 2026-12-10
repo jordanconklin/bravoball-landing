@@ -24,6 +24,8 @@ const PROGRESS_KEY = 'tq_progress_v1';
 const SIGNUP_KEY = 'tq_signup_id';
 const VISITS_KEY = 'tq_visit_days_v1';
 const UTM_KEY = 'tq_utm_v1';
+const ACCESS_KEY = 'tq_access_v1';
+const TOKEN = /^[0-9a-f]{64}$/;
 
 function storage(): Storage | null {
   try {
@@ -148,6 +150,62 @@ export function streak(progress: Progress, today: number): number {
     day--;
   }
   return n;
+}
+
+/** This browser's private access key (from signup here, or the person's email link). */
+export function getAccessToken(): string | null {
+  const t = readJson<string | null>(ACCESS_KEY, null);
+  return t && TOKEN.test(t) ? t : null;
+}
+
+export function setAccessToken(token: string) {
+  if (TOKEN.test(token)) writeJson(ACCESS_KEY, token);
+}
+
+const PLAYER_KEY = 'tq_player_v1';
+
+/**
+ * A browser that joined without a key the server knows: the address had
+ * already joined ('exists', the page answers the same way and lets them play
+ * here), or a test copy ('test-copy'). Progress then stays in this browser.
+ */
+export type LocalPlayer = 'exists' | 'test-copy';
+
+export function getLocalPlayer(): LocalPlayer | null {
+  const v = readJson<string | null>(PLAYER_KEY, null);
+  return v === 'exists' || v === 'test-copy' ? v : null;
+}
+
+export function setLocalPlayer(kind: LocalPlayer) {
+  writeJson(PLAYER_KEY, kind);
+}
+
+/** When each day was finished here (ms), by day. */
+export function completionsOf(progress: Progress): Record<number, number> {
+  const out: Record<number, number> = {};
+  for (const [day, p] of Object.entries(progress)) {
+    const ms = p.completedAt ? Date.parse(p.completedAt) : NaN;
+    if (Number.isFinite(ms)) out[Number(day)] = ms;
+  }
+  return out;
+}
+
+/**
+ * Takes the server's finish times (they time the unlocks and the emails):
+ * a day finished on another device shows as done here, and a day finished
+ * here gets the server's time.
+ */
+export function applyServerCompletions(server: Record<number, number>): Progress {
+  const progress = loadProgress();
+  let next = progress;
+  for (const [day, ms] of Object.entries(server)) {
+    const iso = new Date(ms).toISOString();
+    const current = dayProgress(next, Number(day));
+    if (current.completedAt === iso) continue;
+    next = { ...next, [day]: { ...current, completedAt: iso } };
+  }
+  if (next !== progress) writeJson(PROGRESS_KEY, next);
+  return next;
 }
 
 export function getSignupId(): string | null {

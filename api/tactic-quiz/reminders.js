@@ -1,8 +1,9 @@
-// Vercel cron (see vercel.json): the tactics quiz daily reminder.
+// Vercel cron (see vercel.json, hourly): emails each person whose next day of
+// the tactics quiz has opened (24 hours after they finished the day before).
 // Dry run unless TACTIC_QUIZ_EMAIL_ENABLED=true. ?dry_run=1 forces a dry run.
 const { createClient } = require('@supabase/supabase-js');
-const { resendBatchSender, resendSender, runDailyEmail, scrub, supabaseStore } = require('../_lib/tacticQuizEmail');
-// The page's key moments, so a day with none yet gets no email.
+const { resendBatchSender, resendSender, runReminders, scrub, supabaseStore } = require('../_lib/tacticQuizEmail');
+// The page's key moments, so a day without all of its moments gets no email.
 const moments = require('../../src/features/tacticQuiz/data/key-moments.json');
 
 module.exports = async function handler(req, res) {
@@ -24,7 +25,7 @@ module.exports = async function handler(req, res) {
   const sb = createClient(url, serviceKey, { auth: { persistSession: false } });
   const forceDryRun = String((req.query && req.query.dry_run) || '') === '1';
   try {
-    const result = await runDailyEmail({
+    const result = await runReminders({
       env: process.env,
       store: supabaseStore(sb),
       sendBatch: process.env.RESEND_API_KEY ? resendBatchSender(process.env.RESEND_API_KEY) : null,

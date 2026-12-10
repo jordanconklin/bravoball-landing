@@ -3,6 +3,7 @@ import styled from '@emotion/styled';
 import { motion } from 'framer-motion';
 import { Progress } from './progress';
 import { TOTAL_DAYS } from './config';
+import { countdownText } from './schedule';
 import { momentsForDay } from './moments';
 import { cleanLink, dayScore, resultSquares, shareScore, shareText } from './share';
 import { C, ChunkyButton } from './ui';
@@ -11,11 +12,18 @@ interface Props {
   day: number;
   progress: Progress;
   signedUp: boolean;
+  /** When the next day opens (this browser's clock), while it is closed. */
+  unlockAt: number | null;
+  /** The next day has no moments yet. */
+  nextSoon: boolean;
+  /** The next day is already open. */
+  nextOpen: boolean;
+  now: number;
   onShare: (method: string, score: number) => void;
   onBack: () => void;
 }
 
-export function DayCompleteScreen({ day, progress, signedUp, onShare, onBack }: Props) {
+export function DayCompleteScreen({ day, progress, signedUp, unlockAt, nextSoon, nextOpen, now, onShare, onBack }: Props) {
   const [copied, setCopied] = useState<string | null>(null);
   const [manual, setManual] = useState<string | null>(null);
   const score = dayScore(progress, day);
@@ -59,10 +67,23 @@ export function DayCompleteScreen({ day, progress, signedUp, onShare, onBack }: 
           <strong>That was the last day.</strong>
           <span>Thanks for playing the test week. Bravo is taking notes.</span>
         </Tomorrow>
+      ) : nextOpen ? (
+        <Tomorrow data-testid="tomorrow">
+          <strong>Day {day + 1} is open now</strong>
+          <span>Head back to the path to play it.</span>
+        </Tomorrow>
+      ) : nextSoon || unlockAt == null ? (
+        <Tomorrow data-testid="tomorrow">
+          <strong>Day {day + 1} is coming soon</strong>
+          <span>New plays are on the way. {signedUp ? "We'll email you when they're ready." : 'Check back soon.'}</span>
+        </Tomorrow>
       ) : (
         <Tomorrow data-testid="tomorrow">
-          <strong>Day {day + 1} unlocks tomorrow</strong>
-          <span>Stay tuned. {signedUp ? "We'll email you the link." : 'Come back tomorrow for new plays.'}</span>
+          <strong>Day {day + 1} opens in</strong>
+          <Clock data-testid="countdown" aria-live="off">
+            {countdownText(unlockAt, now)}
+          </Clock>
+          <span>{signedUp ? "We'll email you the moment it opens." : 'Come back then for new plays.'}</span>
         </Tomorrow>
       )}
 
@@ -89,6 +110,15 @@ const Wrap = styled.div`
   align-items: center;
   padding: 40px 22px 28px;
   text-align: center;
+`;
+
+const Clock = styled.div`
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: #3daa2e;
+  margin: 2px 0 4px;
 `;
 
 const Heading = styled.h1`

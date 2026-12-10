@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { scrubProps } from './analytics';
 import { isLiveHost, PUZZLES_PER_DAY, TOTAL_DAYS } from './config';
-import { dayNumber, phaseFor, testDateString } from './dayclock';
+import { countdownText, lastDayDone, scheduleFor, UNLOCK_MS } from './schedule';
 import { CAPTION_STRIP, QUESTION_HUD, questionView, Rect, revealView, solve, stepPillSize, viewBoxFor } from './camera';
 import { ViewBox } from './pitchArt';
 import { ALL_MOMENTS, momentsForDay, watchUrl } from './moments';
@@ -212,21 +212,42 @@ describe('camera (port of the app: caption clear, edge fit, pager clear)', () =>
   });
 });
 
-describe('start switch and days', () => {
-  test('signup until the start date, then days 1 to 7, then ended', () => {
-    expect(phaseFor(null, '2026-12-14')).toEqual({ kind: 'signup' });
-    expect(phaseFor('not a date', '2026-12-14')).toEqual({ kind: 'signup' });
-    expect(phaseFor('2026-12-14', '2026-12-13')).toEqual({ kind: 'signup' });
-    expect(phaseFor('2026-12-14', '2026-12-14')).toEqual({ kind: 'quiz', day: 1 });
-    expect(phaseFor('2026-12-14', '2026-12-20')).toEqual({ kind: 'quiz', day: 7 });
-    expect(phaseFor('2026-12-14', '2026-12-21')).toEqual({ kind: 'ended' });
-    expect(dayNumber('2026-12-30', '2027-01-02')).toBe(4);
+describe('rolling days (each person on their own clock)', () => {
+  const H = 3600 * 1000;
+  const T = Date.parse('2026-12-14T12:00:00Z');
+  test('day 1 at once; each next day 24 hours after the day before was finished; then the end', () => {
+    expect(scheduleFor({}, T)).toEqual({ kind: 'play', day: 1 });
+    // Day 1 finished at T: day 2 opens at T + 24 h.
+    expect(scheduleFor({ 1: T }, T + 23 * H)).toEqual({ kind: 'wait', day: 1, unlockAt: T + UNLOCK_MS });
+    expect(scheduleFor({ 1: T }, T + 24 * H)).toEqual({ kind: 'play', day: 2 });
+    // Coming back days later: still the next day, not one per calendar day.
+    expect(scheduleFor({ 1: T }, T + 100 * H)).toEqual({ kind: 'play', day: 2 });
+    // A gap: only days finished in order count.
+    expect(lastDayDone({ 1: T, 3: T })).toBe(1);
+    // The next day without its moments: coming soon.
+    expect(scheduleFor({ 1: T }, T + 30 * H, 7, (d) => d < 2)).toEqual({ kind: 'soon', day: 1 });
+    // All 7 done: the end.
+    const all = Object.fromEntries(Array.from({ length: 7 }, (_, k) => [k + 1, T + k * 30 * H]));
+    expect(scheduleFor(all, T + 400 * H, 7, () => true)).toEqual({ kind: 'ended', day: 7 });
+    // With today's 31 moments, day 7 is coming soon after day 6.
+    const six = Object.fromEntries(Array.from({ length: 6 }, (_, k) => [k + 1, T + k * 30 * H]));
+    expect(scheduleFor(six, T + 400 * H)).toEqual({ kind: 'soon', day: 6 });
   });
 
-  test('everyone shares one clock: the date is New York time wherever you are', () => {
-    // 03:00 UTC on the 15th is still the 14th in New York.
-    expect(testDateString(new Date('2026-12-15T03:00:00Z'))).toBe('2026-12-14');
-    expect(testDateString(new Date('2026-12-15T13:00:00Z'))).toBe('2026-12-15');
+  test('server times are read in UTC whatever the browser\'s zone (with or without a zone mark)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { parseServerTime } = jest.requireActual('./api');
+    const utc = Date.UTC(2026, 11, 10, 6, 58, 19, 475);
+    expect(parseServerTime('2026-12-10T06:58:19.475+00:00')).toBe(utc);
+    expect(parseServerTime('2026-12-10T06:58:19.475Z')).toBe(utc);
+    expect(parseServerTime('2026-12-10T06:58:19.475')).toBe(utc);
+    expect(parseServerTime('2026-12-10T01:58:19.475-05:00')).toBe(utc);
+  });
+
+  test('the countdown reads hours:minutes:seconds and stops at zero', () => {
+    expect(countdownText(T + 5 * H + 4 * 60 * 1000 + 9000, T)).toBe('5:04:09');
+    expect(countdownText(T + UNLOCK_MS, T)).toBe('24:00:00');
+    expect(countdownText(T - 1000, T)).toBe('0:00:00');
   });
 
   test('no host is live unless the live host is set (previews never write)', () => {
@@ -391,7 +412,8 @@ describe('analytics never sees the raw row id', () => {
 describe('screens', () => {
   test('signup is refused without the 13+ box, then sent with it', async () => {
     const onSubmit = jest.fn().mockResolvedValue('created');
-    render(<SignupScreen onSubmit={onSubmit} />);
+    const onStart = jest.fn();
+    render(<SignupScreen onSubmit={onSubmit} onStart={onStart} />);
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'player@example.com' } });
     fireEvent.change(screen.getByLabelText('Your position'), { target: { value: 'CM' } });
     fireEvent.click(screen.getByTestId('join'));
@@ -401,16 +423,19 @@ describe('screens', () => {
     fireEvent.click(screen.getByTestId('join'));
     await screen.findByTestId('signup-confirmation');
     expect(onSubmit).toHaveBeenCalledWith({ email: 'player@example.com', position: 'CM', isThirteenOrOlder: true });
-    expect(screen.getByText(/We'll email you when it starts/)).toBeInTheDocument();
+    expect(screen.getByText(/Day 1 is open now/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('start-day-1'));
+    expect(onStart).toHaveBeenCalled();
   });
 
   test('an address already signed up gets the same answer (no way to check who joined)', async () => {
-    render(<SignupScreen onSubmit={jest.fn().mockResolvedValue('exists')} />);
+    render(<SignupScreen onSubmit={jest.fn().mockResolvedValue('exists')} onStart={() => {}} />);
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'player@example.com' } });
     fireEvent.change(screen.getByLabelText('Your position'), { target: { value: 'CM' } });
     fireEvent.click(screen.getByTestId('age-check'));
     fireEvent.click(screen.getByTestId('join'));
     expect(await screen.findByText("You're in!")).toBeInTheDocument();
+    expect(screen.getByTestId('start-day-1')).toBeInTheDocument();
   });
 
   test('a key moment: one answer even on a double tap, then the grades and the real play link', async () => {
@@ -456,7 +481,7 @@ describe('screens', () => {
   });
 
   test('the path shows today, a locked tomorrow and locked position paths', () => {
-    render(<PathScreen day={1} progress={{}} hop={false} onHopDone={() => {}} onStart={() => {}} onShowDone={() => {}} />);
+    render(<PathScreen day={1} progress={{}} hop={false} unlockAt={null} nextSoon={false} now={0} onHopDone={() => {}} onStart={() => {}} onShowDone={() => {}} />);
     expect(screen.getByTestId('path-cta')).toHaveTextContent('Start Day 1');
     for (const code of ['GK', 'CB', 'FB', 'DM', 'CM', 'AM', 'W', 'ST']) {
       expect(screen.getByTestId(`locked-path-${code}`)).toHaveAttribute('aria-label', expect.stringContaining('locked'));
@@ -465,10 +490,33 @@ describe('screens', () => {
     expect(screen.getByTestId('level-2')).toHaveAttribute('aria-label', 'Day 2, locked');
   });
 
+  test('waiting for the next day: a countdown on the path and on its sign', () => {
+    const now = Date.parse('2026-12-14T12:00:00Z');
+    const progress = { 1: { answers: {}, completedAt: '2026-12-14T07:00:00.000Z', hopShown: true } };
+    render(
+      <PathScreen
+        day={1}
+        progress={progress}
+        hop={false}
+        unlockAt={now + 5 * 3600 * 1000 + 4 * 60 * 1000 + 9000}
+        nextSoon={false}
+        now={now}
+        onHopDone={() => {}}
+        onStart={() => {}}
+        onShowDone={() => {}}
+      />
+    );
+    expect(screen.getByTestId('path-countdown')).toHaveTextContent('Day 2 opens in 5:04:09');
+    expect(screen.getByTestId('sign-countdown')).toHaveTextContent('OPENS IN 5:04:09');
+    expect(screen.getByTestId('level-1')).toHaveAttribute('aria-label', 'Day 1, done');
+    expect(screen.getByTestId('level-2')).toHaveAttribute('aria-label', 'Day 2, locked');
+    expect(screen.getByTestId('path-cta')).toHaveTextContent('Day 1 done. See your score');
+  });
+
   test('a day without its key moments yet says coming soon and cannot start', () => {
     const empty = Array.from({ length: TOTAL_DAYS }, (_, i) => i + 1).find((d) => momentsForDay(d).length === 0);
     if (!empty) return; // every day has its moments
-    render(<PathScreen day={empty} progress={{}} hop={false} onHopDone={() => {}} onStart={() => {}} onShowDone={() => {}} />);
+    render(<PathScreen day={empty} progress={{}} hop={false} unlockAt={null} nextSoon={false} now={0} onHopDone={() => {}} onStart={() => {}} onShowDone={() => {}} />);
     expect(screen.getByTestId('path-cta')).toHaveTextContent(`Day ${empty} plays are coming soon`);
     expect(screen.getByTestId('path-cta')).toBeDisabled();
     expect(screen.getByTestId(`level-${empty}`)).toHaveAttribute('aria-label', `Day ${empty}, soon`);
@@ -477,9 +525,16 @@ describe('screens', () => {
 
 jest.mock('./api', () => ({
   ...jest.requireActual('./api'),
-  fetchStartDate: jest.fn(),
   createSignup: jest.fn(),
+  fetchProgress: jest.fn().mockResolvedValue(null),
+  completeDay: jest.fn().mockResolvedValue(null),
 }));
+
+/** A browser that has joined (a test copy: it plays here, nothing on a server). */
+const joinedHere = () => {
+  window.localStorage.clear();
+  window.localStorage.setItem('tq_player_v1', JSON.stringify('test-copy'));
+};
 
 describe('reset on load (local development builds only)', () => {
   const seed = () => {
@@ -494,7 +549,6 @@ describe('reset on load (local development builds only)', () => {
     env.NODE_ENV = nodeEnv;
     try {
       window.history.replaceState(null, '', url);
-      (jest.requireMock('./api') as { fetchStartDate: jest.Mock }).fetchStartDate.mockResolvedValue(null);
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const page = require('./TacticQuizPage');
       page.newPageLoadForTests();
@@ -543,18 +597,19 @@ describe('reset on load (local development builds only)', () => {
 });
 
 describe('whole page', () => {
-  const api = jest.requireMock('./api') as { fetchStartDate: jest.Mock };
+  const api = jest.requireMock('./api') as { createSignup: jest.Mock; fetchProgress: jest.Mock; completeDay: jest.Mock };
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const pageModule = require('./TacticQuizPage');
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const TacticQuizPage = require('./TacticQuizPage').default;
 
-  test('shows only the join form before the start date; a forwarded link does not sign this browser in', async () => {
+  test('a new browser sees the join form; an old forwarded link does not sign it in', async () => {
     // An old-style email link with the sender's row id, opened by someone else.
     window.history.replaceState(
       null,
       '',
       '/tactic-2d-quiz?u=11111111-1111-4111-8111-111111111111&utm_source=email&utm_content=day1'
     );
-    api.fetchStartDate.mockResolvedValue(null);
     render(<TacticQuizPage />);
     expect(await screen.findByText('Can you read the game?')).toBeInTheDocument();
     expect(screen.queryByTestId('path')).not.toBeInTheDocument();
@@ -566,8 +621,7 @@ describe('whole page', () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const analytics = require('./analytics');
     const spy = jest.spyOn(analytics, 'track');
-    window.localStorage.clear();
-    api.fetchStartDate.mockResolvedValue(testDateString());
+    joinedHere();
     render(<TacticQuizPage />);
     fireEvent.click(await screen.findByText('Start Day 1'));
     const first = momentsForDay(1)[0];
@@ -591,8 +645,8 @@ describe('whole page', () => {
     window.localStorage.clear();
   });
 
-  test('day 1 counts as finished on its last answer; then Bravo hops and day 2 is tomorrow', async () => {
-    api.fetchStartDate.mockResolvedValue(testDateString());
+  test('day 1 counts as finished on its last answer; then Bravo hops and day 2 opens in 24 hours', async () => {
+    joinedHere();
     render(<TacticQuizPage />);
     fireEvent.click(await screen.findByText('Start Day 1'));
     const day = momentsForDay(1);
@@ -604,7 +658,65 @@ describe('whole page', () => {
     expect(loadProgress()['1'].completedAt).toBeTruthy();
     fireEvent.click(await screen.findByTestId('next-puzzle'));
     expect(await screen.findByTestId('bravo')).toBeInTheDocument();
-    expect(await screen.findByTestId('tomorrow', {}, { timeout: 6000 })).toHaveTextContent('Day 2 unlocks tomorrow');
+    expect(await screen.findByTestId('tomorrow', {}, { timeout: 6000 })).toHaveTextContent('Day 2 opens in');
+    expect(screen.getByTestId('countdown').textContent).toMatch(/^(23:59:\d\d|24:00:00)$/);
     expect(screen.getByText('pro moves today').parentElement).toHaveTextContent(`${day.length} / ${day.length}`);
+    // Back on the path: the countdown, and day 2 still closed.
+    fireEvent.click(screen.getByText('Back to the path'));
+    expect(screen.getByTestId('path-countdown')).toHaveTextContent('Day 2 opens in');
+    expect(screen.getByTestId('level-2')).toHaveAttribute('aria-label', 'Day 2, locked');
+    window.localStorage.clear();
   }, 20000);
+
+  test('signing up opens day 1 at once, keeps the private key, and records the finished day', async () => {
+    window.localStorage.clear();
+    pageModule.newPageLoadForTests();
+    window.history.replaceState(null, '', '/tactic-2d-quiz');
+    const key = 'c'.repeat(64);
+    api.createSignup.mockResolvedValueOnce({ status: 'created', id: '44444444-4444-4444-8444-444444444444', token: key });
+    render(<TacticQuizPage />);
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'player@example.com' } });
+    fireEvent.change(screen.getByLabelText('Your position'), { target: { value: 'CM' } });
+    fireEvent.click(screen.getByTestId('age-check'));
+    fireEvent.click(screen.getByTestId('join'));
+    fireEvent.click(await screen.findByTestId('start-day-1'));
+    expect(await screen.findByText('Start Day 1')).toBeInTheDocument();
+    expect(window.localStorage.getItem('tq_access_v1')).toBe(JSON.stringify(key));
+    window.localStorage.clear();
+  });
+
+  test('an email link on another device picks up the person: their days and the countdown', async () => {
+    const key = 'd'.repeat(64);
+    const H = 3600 * 1000;
+    for (const [finishedAgo, expectText] of [
+      [25 * H, 'Start Day 2'],
+      [2 * H, 'Day 2 opens in'],
+    ] as const) {
+      window.localStorage.clear();
+      pageModule.newPageLoadForTests();
+      window.history.replaceState(null, '', `/tactic-2d-quiz?k=${key}&utm_source=email&utm_content=day2`);
+      api.fetchProgress.mockResolvedValueOnce({ completions: { 1: Date.now() - finishedAgo }, signupHash: null, clockOffset: 0 });
+      const view = render(<TacticQuizPage />);
+      expect(await screen.findByText(expectText, { exact: false })).toBeInTheDocument();
+      expect(api.fetchProgress).toHaveBeenLastCalledWith(key);
+      // The key is kept here and taken off the address bar.
+      expect(window.localStorage.getItem('tq_access_v1')).toBe(JSON.stringify(key));
+      expect(window.location.search).toBe('');
+      expect(screen.getByTestId('level-1')).toHaveAttribute('aria-label', 'Day 1, done');
+      view.unmount();
+    }
+    window.localStorage.clear();
+  });
+
+  test('when the countdown reaches zero, the next day opens', async () => {
+    const key = 'e'.repeat(64);
+    window.localStorage.clear();
+    pageModule.newPageLoadForTests();
+    window.history.replaceState(null, '', `/tactic-2d-quiz?k=${key}`);
+    api.fetchProgress.mockResolvedValueOnce({ completions: { 1: Date.now() - UNLOCK_MS + 1500 }, signupHash: null, clockOffset: 0 });
+    render(<TacticQuizPage />);
+    expect(await screen.findByTestId('path-countdown')).toHaveTextContent('Day 2 opens in 0:00:0');
+    expect(await screen.findByText('Start Day 2', {}, { timeout: 4000 })).toBeInTheDocument();
+    window.localStorage.clear();
+  });
 });

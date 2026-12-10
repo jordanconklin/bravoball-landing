@@ -10,11 +10,13 @@ import { C, ChunkyButton } from './ui';
 
 interface Props {
   onSubmit: (input: { email: string; position: string; isThirteenOrOlder: boolean }) => Promise<'created' | 'exists' | 'test-copy'>;
+  /** Goes to the path: day 1 is open straight away. */
+  onStart: () => void;
 }
 
 type Status = 'idle' | 'saving' | 'done' | 'test-copy' | 'error';
 
-export function SignupScreen({ onSubmit }: Props) {
+export function SignupScreen({ onSubmit, onStart }: Props) {
   const [email, setEmail] = useState('');
   const [position, setPosition] = useState('');
   const [isThirteenOrOlder, setIsThirteenOrOlder] = useState(false);
@@ -71,7 +73,10 @@ export function SignupScreen({ onSubmit }: Props) {
         <Confirm initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} data-testid="signup-confirmation">
           <img src="/bravo.PNG" alt="Bravo" width={120} height={120} />
           <h1>You're in!</h1>
-          <p>We'll email you when it starts. Everyone starts on the same day.</p>
+          <p>Day 1 is open now. Each new day opens 24 hours after you finish one, and we'll email you when it does.</p>
+          <ChunkyButton tone="green" onClick={onStart} data-testid="start-day-1">
+            Start Day 1
+          </ChunkyButton>
           {status === 'test-copy' && <TestNote>Test copy of the page: nothing was saved.</TestNote>}
         </Confirm>
       </Wrap>
@@ -84,7 +89,7 @@ export function SignupScreen({ onSubmit }: Props) {
       <Heading>Can you read the game?</Heading>
       <Lead>
         A one-week tactics test. Five real match moments a day, drawn on a 2D pitch. Pick the move, then watch the real
-        play.
+        play. Start the moment you join.
       </Lead>
 
       <Teaser aria-hidden="true">
@@ -286,5 +291,8 @@ const Confirm = styled(motion.div)`
     font-size: 1.1rem;
     color: #55555f;
     line-height: 1.5;
+  }
+  button {
+    margin-top: 10px;
   }
 `;

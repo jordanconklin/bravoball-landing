@@ -1,4 +1,7 @@
-// Daily reminder for the one-week tactics quiz test (/tactic-2d-quiz).
+// Reminders for the one-week tactics quiz test (/tactic-2d-quiz), on each
+// person's own schedule: day 1 opens at signup, and finishing day N opens day
+// N+1 for that person 24 hours later. A cron (hourly) emails everyone whose
+// next day has opened since their last email.
 //
 // Safety: nothing is sent unless TACTIC_QUIZ_EMAIL_ENABLED is exactly "true".
 // Otherwise (the default) it runs as a dry run and only logs who would get
@@ -12,6 +15,8 @@ const crypto = require('crypto');
 const BATCH_SIZE = 100; // Resend's batch limit
 const PAGE = 500; // rows per Supabase read (its cap is 1000)
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TOKEN = /^[0-9a-f]{64}$/;
+const UNLOCK_MS = 24 * 60 * 60 * 1000;
 
 /** Test settings, shared with the page (same env names). */
 function settingsFrom(env) {
@@ -22,21 +27,42 @@ function settingsFrom(env) {
   return {
     totalDays: int(env.REACT_APP_TACTIC_QUIZ_DAYS, 7, 1, 14),
     perDay: int(env.REACT_APP_TACTIC_QUIZ_PER_DAY, 5, 1, 10),
-    timeZone: env.REACT_APP_TACTIC_QUIZ_TZ || 'America/New_York',
   };
 }
 
-/** The date on the test's clock (the same time zone the page uses), YYYY-MM-DD. */
-function testDateString(now, timeZone) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-}
-
-function dayNumber(startDate, today) {
-  const toDays = (d) => {
-    const [y, m, dd] = d.split('-').map(Number);
-    return Math.round(Date.UTC(y, m - 1, dd) / 86400000);
-  };
-  return toDays(today) - toDays(startDate) + 1;
+/**
+ * Who is due a reminder now: people whose next day (the one after the last
+ * day they finished, with every day before it finished too) opened 24 hours
+ * after that finish, by [now], has its moments, is within the test, and has
+ * not been emailed yet. Day 1 never gets one: it opens at signup, on the page.
+ */
+function dueReminders({ signups, completions, sends, now, totalDays, perDay, momentCount = null }) {
+  const doneBy = new Map();
+  for (const c of completions) {
+    const at = Date.parse(c.completed_at);
+    if (!Number.isFinite(at)) continue;
+    if (!doneBy.has(c.signup_id)) doneBy.set(c.signup_id, new Map());
+    doneBy.get(c.signup_id).set(Number(c.day), at);
+  }
+  const emailed = new Set(sends.map((x) => `${x.signup_id}:${x.day}`));
+  const t = now.getTime();
+  const out = [];
+  for (const s of signups) {
+    if (!UUID.test(s.id) || !s.email) continue;
+    const days = doneBy.get(s.id);
+    if (!days) continue;
+    let last = 0;
+    while (days.has(last + 1)) last++;
+    if (last === 0) continue;
+    const day = last + 1;
+    if (day > totalDays) continue;
+    if (momentCount != null && momentCount < day * perDay) continue; // coming soon
+    const unlockAt = days.get(last) + UNLOCK_MS;
+    if (unlockAt > t) continue;
+    if (emailed.has(`${s.id}:${day}`)) continue;
+    out.push({ id: s.id, email: s.email, token: TOKEN.test(s.access_token || '') ? s.access_token : null, day, unlockAt });
+  }
+  return out.sort((a, b) => a.day - b.day || (a.id < b.id ? -1 : 1));
 }
 
 /** "jordan@example.com" -> "j***@e***.com". Never log a full address. */
@@ -65,43 +91,31 @@ function siteUrlFrom(env) {
 }
 
 function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
-/** The day's email. Player-facing copy: no em or en dashes. */
-function buildEmail({ day, signupId, siteUrl, totalDays = 7 }) {
-  // No signup id in the play link: a forwarded email must not tie someone
-  // else's browser to this person. Only the unsubscribe link carries it.
-  const params = new URLSearchParams({
-    utm_source: 'email',
-    utm_medium: 'email',
-    utm_campaign: 'tactic_2d_quiz',
-    utm_content: `day${day}`,
-  });
+/**
+ * The email for the day that just opened. Player-facing copy: no em or en
+ * dashes. The play link carries the person's private access key (k), so the
+ * page picks up their days on any device; never the row id, which only the
+ * unsubscribe link carries.
+ */
+function buildEmail({ day, signupId, accessToken = null, siteUrl, totalDays = 7 }) {
+  const params = new URLSearchParams();
+  if (accessToken && TOKEN.test(accessToken)) params.set('k', accessToken);
+  params.set('utm_source', 'email');
+  params.set('utm_medium', 'email');
+  params.set('utm_campaign', 'tactic_2d_quiz');
+  params.set('utm_content', `day${day}`);
   const link = `${siteUrl}/tactic-2d-quiz?${params.toString()}`;
   const unsubscribeUrl = `${siteUrl}/api/tactic-quiz/unsubscribe?u=${encodeURIComponent(signupId)}`;
-  const subject =
-    day === 1
-      ? 'The tactics test starts today'
-      : day === totalDays
-        ? 'Last day: your final plays are ready'
-        : `Day ${day} is ready: new plays`;
-  const intro =
-    day === 1
-      ? "The BravoBall tactics test starts today. Real match moments, drawn on a 2D pitch. Pick the move, then watch the real play."
-      : day === totalDays
-        ? 'This is the last day of the test. Your final plays are waiting.'
-        : `Day ${day} is live. New plays are waiting for you.`;
+  const last = day === totalDays;
+  const subject = last ? 'Last day: your final plays are open' : `Day ${day} is open: new plays`;
+  const intro = last
+    ? 'The last day of your tactics test just opened. Your final plays are waiting.'
+    : `Day ${day} of your tactics test just opened. New plays are waiting for you.`;
   const cta = `Play Day ${day}`;
-  const text = [
-    intro,
-    '',
-    `${cta}: ${link}`,
-    '',
-    'Bravo',
-    '',
-    `Stop these emails: ${unsubscribeUrl}`,
-  ].join('\n');
+  const text = [intro, '', `${cta}: ${link}`, '', 'Bravo', '', `Stop these emails: ${unsubscribeUrl}`].join('\n');
   const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f2f3f7;font-family:Poppins,Arial,sans-serif;color:#2b2b33">
 <table role="presentation" width="100%" style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:20px;padding:28px">
 <tr><td>
@@ -139,8 +153,9 @@ function scrub(message) {
 const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
 /**
- * Runs one cron tick.
- * store: { getStartDate(), listRecipients(day) -> [{id, email}],
+ * Runs one cron tick: emails everyone whose next day has opened.
+ * store: { loadPeople() -> { signups: [{id, email, access_token}],
+ *            completions: [{signup_id, day, completed_at}], sends: [{signup_id, day}] },
  *          claimSends(day, ids) -> ids newly claimed,
  *          releaseSends(day, ids) (only rows still 'claimed'),
  *          markSends(day, [{signupId, status: 'sent'|'failed'|'unknown', resendId?}]) }
@@ -153,7 +168,7 @@ const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.
  * request. A send whose outcome is unknown stays claimed ('unknown') and is
  * never retried. One bad address only skips that person.
  */
-async function runDailyEmail({
+async function runReminders({
   env,
   now = new Date(),
   store,
@@ -165,186 +180,194 @@ async function runDailyEmail({
   pauseMs = 600, // between single sends (Resend allows about 2 a second)
   retryMs = 1000, // first wait after a 429
 }) {
-  const { totalDays, perDay, timeZone } = settingsFrom(env);
-  const startDate = await store.getStartDate();
-  if (!startDate) {
-    log('[tactic-quiz email] no start date set; nothing to do');
-    return { status: 'not-started' };
-  }
-  const day = dayNumber(startDate, testDateString(now, timeZone));
-  if (day < 1 || day > totalDays) {
-    log(`[tactic-quiz email] day ${day} is outside the test (1 to ${totalDays}); nothing to do`);
-    return { status: 'outside-test', day };
-  }
-  // A day without its full set of key moments ("coming soon") gets no email.
-  if (momentCount != null && momentCount < day * perDay) {
-    log(`[tactic-quiz email] day ${day} has no key moments yet (${momentCount} in the data); nothing sent`);
-    return { status: 'no-moments', day };
-  }
-
-  const recipients = (await store.listRecipients(day))
-    .filter((r) => UUID.test(r.id) && r.email)
-    .sort((a, b) => (a.id < b.id ? -1 : 1));
+  const { totalDays, perDay } = settingsFrom(env);
+  const people = await store.loadPeople();
+  const due = dueReminders({ ...people, now, totalDays, perDay, momentCount });
   const dryRun = forceDryRun || !isSendEnabled(env);
   const siteUrl = siteUrlFrom(env);
   if (!siteUrl) throw new Error('TACTIC_QUIZ_SITE_URL is not set');
+  const byDay = {};
+  for (const r of due) byDay[r.day] = (byDay[r.day] || 0) + 1;
 
   if (dryRun) {
     let bad = 0;
-    for (const r of recipients) {
-      const email = buildEmail({ day, signupId: r.id, siteUrl, totalDays });
+    for (const r of due) {
+      const email = buildEmail({ day: r.day, signupId: r.id, accessToken: r.token, siteUrl, totalDays });
       const ok = isSendableAddress(r.email);
       if (!ok) bad++;
       log(
-        `[tactic-quiz email][dry-run] day ${day} -> ${redactEmail(r.email)} (signup ${shortId(r.id)}): ${
+        `[tactic-quiz email][dry-run] day ${r.day} (opened ${new Date(r.unlockAt).toISOString()}) -> ${redactEmail(r.email)} (signup ${shortId(r.id)}): ${
           ok ? `"${email.subject}"` : 'skipped, the address is not valid'
-        }`
+        }`,
       );
     }
     log(
-      `[tactic-quiz email][dry-run] day ${day}: would send ${recipients.length - bad} email(s)${
-        bad ? `, skip ${bad} bad address(es)` : ''
-      }; sending is off`
+      `[tactic-quiz email][dry-run] would send ${due.length - bad} email(s)${bad ? `, skip ${bad} bad address(es)` : ''}; sending is off`,
     );
-    return { status: 'dry-run', day, count: recipients.length - bad, skipped: bad };
+    return { status: 'dry-run', count: due.length - bad, skipped: bad, byDay };
   }
 
+  if (!due.length) {
+    log('[tactic-quiz email] nobody has a newly opened day; nothing sent');
+    return { status: 'sent', count: 0, skipped: 0, byDay };
+  }
   if (!env.RESEND_API_KEY) throw new Error('RESEND_API_KEY is not set');
   if (!env.TACTIC_QUIZ_EMAIL_FROM) throw new Error('TACTIC_QUIZ_EMAIL_FROM is not set');
   if (typeof sendBatch !== 'function' || typeof sendOne !== 'function') throw new Error('no email sender');
 
-  const messageFor = (r) => {
-    const email = buildEmail({ day, signupId: r.id, siteUrl, totalDays });
-    return {
-      from: env.TACTIC_QUIZ_EMAIL_FROM,
-      to: [r.email],
-      subject: email.subject,
-      html: email.html,
-      text: email.text,
-      headers: {
-        'List-Unsubscribe': `<${email.unsubscribeUrl}>`,
-        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-      },
+  let sent = 0;
+  let skipped = 0;
+  // Each day that opened for someone, its people together (the send log and
+  // the keys are per person and day).
+  const sendDay = async (day, recipients) => {
+    const messageFor = (r) => {
+      const email = buildEmail({ day, signupId: r.id, accessToken: r.token, siteUrl, totalDays });
+      return {
+        from: env.TACTIC_QUIZ_EMAIL_FROM,
+        to: [r.email],
+        subject: email.subject,
+        html: email.html,
+        text: email.text,
+        headers: {
+          'List-Unsubscribe': `<${email.unsubscribeUrl}>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        },
+      };
     };
-  };
-  const who = (r) => `${redactEmail(r.email)} (signup ${shortId(r.id)})`;
-  // A failed write here leaves the row 'claimed': still never re-sent.
-  const mark = async (rows) => {
-    try {
-      await store.markSends(day, rows);
-    } catch (err) {
-      log(`[tactic-quiz email] day ${day}: could not update the send log: ${scrub(err.message)}`);
-    }
-  };
-  // Waits and tries again on a 429 (rate limit: nothing was sent).
-  const withRetry = async (fn) => {
-    for (let attempt = 0; ; attempt++) {
+    const who = (r) => `${redactEmail(r.email)} (signup ${shortId(r.id)})`;
+    // A failed write here leaves the row 'claimed': still never re-sent.
+    const mark = async (rows) => {
       try {
-        return await fn();
+        await store.markSends(day, rows);
       } catch (err) {
-        if (err && err.status === 429 && attempt < 3) {
-          await sleep(retryMs * (attempt + 1));
+        log(`[tactic-quiz email] day ${day}: could not update the send log: ${scrub(err.message)}`);
+      }
+    };
+    // Waits and tries again on a 429 (rate limit: nothing was sent).
+    const withRetry = async (fn) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await fn();
+        } catch (err) {
+          if (err && err.status === 429 && attempt < 3) {
+            await sleep(retryMs * (attempt + 1));
+            continue;
+          }
+          throw err;
+        }
+      }
+    };
+
+    // One at a time, each with its own key (person + day), so a bad address
+    // only skips that person and Resend itself drops a repeat within 24 hours.
+    const sendEach = async (list) => {
+      let n = 0;
+      for (let k = 0; k < list.length; k++) {
+        const r = list[k];
+        if (k > 0) await sleep(pauseMs);
+        try {
+          const res = await withRetry(() => sendOne(messageFor(r), `tactic-quiz-day${day}-${r.id}`));
+          await mark([{ signupId: r.id, status: 'sent', resendId: (res && res.id) || null }]);
+          n++;
+        } catch (err) {
+          if (err && BAD_MESSAGE.has(err.status)) {
+            await mark([{ signupId: r.id, status: 'failed' }]);
+            log(`[tactic-quiz email] day ${day}: Resend refused ${who(r)} (${err.status}); skipped`);
+          } else if (wasNotSent(err)) {
+            // A problem with the key, domain or rate: nobody from here on was
+            // sent, so free them for the next run and stop.
+            await store.releaseSends(
+              day,
+              list.slice(k).map((x) => x.id),
+            );
+            throw err;
+          } else {
+            await mark([{ signupId: r.id, status: 'unknown' }]);
+            log(`[tactic-quiz email] day ${day}: no clear answer for ${who(r)}; it may have been sent, so it is not retried`);
+          }
+        }
+      }
+      return n;
+    };
+
+    for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
+      const slice = recipients.slice(i, i + BATCH_SIZE);
+      // Claim each (person, day) before sending: a row already there means
+      // someone was emailed (or is being emailed) and is skipped.
+      const claimed = new Set(
+        await store.claimSends(
+          day,
+          slice.map((r) => r.id),
+        ),
+      );
+      const chunk = slice.filter((r) => claimed.has(r.id));
+      if (!chunk.length) continue;
+
+      // An address that can't work would make Resend refuse the whole batch.
+      const bad = chunk.filter((r) => !isSendableAddress(r.email));
+      if (bad.length) {
+        await mark(bad.map((r) => ({ signupId: r.id, status: 'failed' })));
+        for (const r of bad) log(`[tactic-quiz email] day ${day}: skipped ${who(r)}, the address is not valid`);
+        skipped += bad.length;
+      }
+      const good = chunk.filter((r) => isSendableAddress(r.email));
+      if (!good.length) continue;
+
+      // Everyone here is claimed and never freed unless Resend refuses, so a
+      // re-run can't include them again whatever this key is.
+      const batchKey = `tactic-quiz-day${day}-${crypto
+        .createHash('sha256')
+        .update(good.map((r) => r.id).join(','))
+        .digest('hex')
+        .slice(0, 40)}`;
+      let results;
+      try {
+        results = await withRetry(() => sendBatch(good.map(messageFor), batchKey));
+      } catch (err) {
+        if (err && BAD_MESSAGE.has(err.status)) {
+          // Resend refused the whole batch over one message: send one by one.
+          log(`[tactic-quiz email] day ${day}: Resend refused the batch (${err.status}); sending one at a time`);
+          const n = await sendEach(good);
+          sent += n;
+          skipped += good.length - n;
+          log(`[tactic-quiz email] day ${day}: sent ${n} of ${good.length} one at a time`);
           continue;
+        }
+        if (wasNotSent(err)) {
+          await store.releaseSends(
+            day,
+            good.map((r) => r.id),
+          );
+        } else {
+          // It may have gone out: keep the claims so nobody gets it twice.
+          await mark(good.map((r) => ({ signupId: r.id, status: 'unknown' })));
+          log(
+            `[tactic-quiz email] day ${day}: no clear answer for a batch of ${good.length}; they may have been sent, so they are not retried`,
+          );
         }
         throw err;
       }
+      await mark(good.map((r, j) => ({ signupId: r.id, status: 'sent', resendId: (results && results[j] && results[j].id) || null })));
+      sent += good.length;
+      log(`[tactic-quiz email] day ${day}: sent ${good.length} email(s) (${sent}/${recipients.length})`);
     }
   };
 
-  // One at a time, each with its own key (person + day), so a bad address
-  // only skips that person and Resend itself drops a repeat within 24 hours.
-  const sendEach = async (list) => {
-    let n = 0;
-    for (let k = 0; k < list.length; k++) {
-      const r = list[k];
-      if (k > 0) await sleep(pauseMs);
-      try {
-        const res = await withRetry(() => sendOne(messageFor(r), `tactic-quiz-day${day}-${r.id}`));
-        await mark([{ signupId: r.id, status: 'sent', resendId: (res && res.id) || null }]);
-        n++;
-      } catch (err) {
-        if (err && BAD_MESSAGE.has(err.status)) {
-          await mark([{ signupId: r.id, status: 'failed' }]);
-          log(`[tactic-quiz email] day ${day}: Resend refused ${who(r)} (${err.status}); skipped`);
-        } else if (wasNotSent(err)) {
-          // A problem with the key, domain or rate: nobody from here on was
-          // sent, so free them for the next run and stop.
-          await store.releaseSends(day, list.slice(k).map((x) => x.id));
-          throw err;
-        } else {
-          await mark([{ signupId: r.id, status: 'unknown' }]);
-          log(`[tactic-quiz email] day ${day}: no clear answer for ${who(r)}; it may have been sent, so it is not retried`);
-        }
-      }
-    }
-    return n;
-  };
-
-  let sent = 0;
-  let skipped = 0;
-  for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
-    const slice = recipients.slice(i, i + BATCH_SIZE);
-    // Claim each (person, day) before sending: a row already there means
-    // someone was emailed (or is being emailed) and is skipped.
-    const claimed = new Set(await store.claimSends(day, slice.map((r) => r.id)));
-    const chunk = slice.filter((r) => claimed.has(r.id));
-    if (!chunk.length) continue;
-
-    // An address that can't work would make Resend refuse the whole batch.
-    const bad = chunk.filter((r) => !isSendableAddress(r.email));
-    if (bad.length) {
-      await mark(bad.map((r) => ({ signupId: r.id, status: 'failed' })));
-      for (const r of bad) log(`[tactic-quiz email] day ${day}: skipped ${who(r)}, the address is not valid`);
-      skipped += bad.length;
-    }
-    const good = chunk.filter((r) => isSendableAddress(r.email));
-    if (!good.length) continue;
-
-    // Everyone here is claimed and never freed unless Resend refuses, so a
-    // re-run can't include them again whatever this key is.
-    const batchKey = `tactic-quiz-day${day}-${crypto
-      .createHash('sha256')
-      .update(good.map((r) => r.id).join(','))
-      .digest('hex')
-      .slice(0, 40)}`;
-    let results;
-    try {
-      results = await withRetry(() => sendBatch(good.map(messageFor), batchKey));
-    } catch (err) {
-      if (err && BAD_MESSAGE.has(err.status)) {
-        // Resend refused the whole batch over one message: send one by one.
-        log(`[tactic-quiz email] day ${day}: Resend refused the batch (${err.status}); sending one at a time`);
-        const n = await sendEach(good);
-        sent += n;
-        skipped += good.length - n;
-        log(`[tactic-quiz email] day ${day}: sent ${n} of ${good.length} one at a time`);
-        continue;
-      }
-      if (wasNotSent(err)) {
-        await store.releaseSends(day, good.map((r) => r.id));
-      } else {
-        // It may have gone out: keep the claims so nobody gets it twice.
-        await mark(good.map((r) => ({ signupId: r.id, status: 'unknown' })));
-        log(`[tactic-quiz email] day ${day}: no clear answer for a batch of ${good.length}; they may have been sent, so they are not retried`);
-      }
-      throw err;
-    }
-    await mark(good.map((r, j) => ({ signupId: r.id, status: 'sent', resendId: (results && results[j] && results[j].id) || null })));
-    sent += good.length;
-    log(`[tactic-quiz email] day ${day}: sent ${good.length} email(s) (${sent}/${recipients.length})`);
+  for (const day of Object.keys(byDay)
+    .map(Number)
+    .sort((a, b) => a - b)) {
+    await sendDay(
+      day,
+      due.filter((r) => r.day === day),
+    );
   }
-  return { status: 'sent', day, count: sent, skipped };
+  return { status: 'sent', count: sent, skipped, byDay };
 }
 
 /** Supabase-backed store (service role, server only). */
 function supabaseStore(sb) {
   return {
-    async getStartDate() {
-      const { data, error } = await sb.from('tactic_quiz_config').select('start_date').eq('id', true).maybeSingle();
-      if (error) throw new Error(`config read failed: ${error.message}`);
-      return (data && data.start_date) || null;
-    },
-    async listRecipients(day) {
+    async loadPeople() {
       // Read in pages: Supabase returns at most 1000 rows per request.
       const all = async (query, what) => {
         const rows = [];
@@ -356,19 +379,28 @@ function supabaseStore(sb) {
         }
       };
       const signups = await all(
-        () => sb.from('tactic_quiz_signups').select('id, email').is('unsubscribed_at', null).eq('is_13_or_older', true).order('id'),
-        'signups'
+        () =>
+          sb
+            .from('tactic_quiz_signups')
+            .select('id, email, access_token')
+            .is('unsubscribed_at', null)
+            .eq('is_13_or_older', true)
+            .order('id'),
+        'signups',
       );
-      const sends = await all(() => sb.from('tactic_quiz_email_sends').select('signup_id').eq('day', day).order('signup_id'), 'sends');
-      const done = new Set(sends.map((s) => s.signup_id));
-      return signups.filter((s) => !done.has(s.id));
+      const completions = await all(
+        () => sb.from('tactic_quiz_day_completions').select('signup_id, day, completed_at').order('signup_id').order('day'),
+        'completions',
+      );
+      const sends = await all(() => sb.from('tactic_quiz_email_sends').select('signup_id, day').order('signup_id').order('day'), 'sends');
+      return { signups, completions, sends };
     },
     async claimSends(day, ids) {
       const { data, error } = await sb
         .from('tactic_quiz_email_sends')
         .upsert(
           ids.map((id) => ({ signup_id: id, day })),
-          { onConflict: 'signup_id,day', ignoreDuplicates: true }
+          { onConflict: 'signup_id,day', ignoreDuplicates: true },
         )
         .select('signup_id');
       if (error) throw new Error(`send claim failed: ${error.message}`);
@@ -435,16 +467,15 @@ function resendSender(apiKey, fetchImpl = fetch) {
 module.exports = {
   UUID,
   buildEmail,
-  dayNumber,
+  dueReminders,
   isSendEnabled,
   isSendableAddress,
   redactEmail,
   resendBatchSender,
   resendSender,
-  runDailyEmail,
+  runReminders,
   scrub,
   siteUrlFrom,
   settingsFrom,
   supabaseStore,
-  testDateString,
 };

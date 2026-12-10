@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { TOTAL_DAYS } from './config';
 import { POSITIONS, SOURCE_NOTE, momentsForDay } from './moments';
 import { Progress, dayProgress, streak, totalAnswered, totalCorrect } from './progress';
+import { countdownText } from './schedule';
 import { C, ChunkyButton, IconLink, ProgressFill, ProgressTrack } from './ui';
 
 interface Props {
@@ -11,6 +12,11 @@ interface Props {
   progress: Progress;
   /** Play Bravo's hop from today's level to the next one. */
   hop: boolean;
+  /** When the next day opens (this browser's clock), while it is closed. */
+  unlockAt: number | null;
+  /** The next day has no moments yet. */
+  nextSoon: boolean;
+  now: number;
   onHopDone: () => void;
   onStart: () => void;
   onShowDone: () => void;
@@ -27,9 +33,9 @@ const nodeY = (i: number) => PATH_HEIGHT - BOTTOM_SPACE - i * NODE_GAP;
 /** Spot i on the path: 0..6 are days 1..7, 7 is the trophy. */
 const spot = (i: number) => (i >= TOTAL_DAYS ? { x: TROPHY_X, y: TOP_SPACE - 80 } : { x: XS[i % XS.length], y: nodeY(i) });
 
-type NodeState = 'done' | 'today' | 'missed' | 'locked' | 'soon';
+type NodeState = 'done' | 'today' | 'locked' | 'soon';
 
-export function PathScreen({ day, progress, hop, onHopDone, onStart, onShowDone }: Props) {
+export function PathScreen({ day, progress, hop, unlockAt, nextSoon, now, onHopDone, onStart, onShowDone }: Props) {
   const today = dayProgress(progress, day);
   const todayDone = !!today.completedAt;
   const started = Object.keys(today.answers).length > 0;
@@ -42,7 +48,7 @@ export function PathScreen({ day, progress, hop, onHopDone, onStart, onShowDone 
     if (p.completedAt) return 'done';
     if (momentsForDay(d).length === 0) return 'soon';
     if (d === day) return 'today';
-    if (d < day) return 'missed';
+    // Each person's days open one at a time, so none is ever missed.
     return 'locked';
   };
 
@@ -164,7 +170,6 @@ export function PathScreen({ day, progress, hop, onHopDone, onStart, onShowDone 
                 <Node style={{ left: `${x}%`, top: y }} state={state} data-testid={`level-${d}`} aria-label={`Day ${d}, ${state}`}>
                   {state === 'done' && <span aria-hidden="true">✓</span>}
                   {(state === 'locked' || state === 'soon') && <LockIcon size={22} />}
-                  {state === 'missed' && <span aria-hidden="true">·</span>}
                 </Node>
                 <Sign style={{ top: y - 26, ...(signLeft ? { right: `${100 - x + 17}%` } : { left: `${x + 17}%` }) }}>
                   <div>DAY {d}</div>
@@ -173,8 +178,10 @@ export function PathScreen({ day, progress, hop, onHopDone, onStart, onShowDone 
                       <i key={j} style={{ background: !a ? 'rgba(255,255,255,0.35)' : a.correct ? '#7CFF6B' : '#FF6B6B' }} />
                     ))}
                   </SignDots>
-                  {state === 'locked' && d === day + 1 && <SignNote>Tomorrow</SignNote>}
-                  {state === 'missed' && <SignNote>Missed</SignNote>}
+                  {state === 'locked' && d === day + 1 && unlockAt != null && (
+                    <SignNote data-testid="sign-countdown">OPENS IN {countdownText(unlockAt, now)}</SignNote>
+                  )}
+                  {state === 'locked' && d === day + 1 && unlockAt == null && !nextSoon && <SignNote>Next</SignNote>}
                   {state === 'soon' && <SignNote>Coming soon</SignNote>}
                 </Sign>
               </React.Fragment>
@@ -216,6 +223,17 @@ export function PathScreen({ day, progress, hop, onHopDone, onStart, onShowDone 
       </Field>
 
       <BottomBar>
+        {todayDone && day < TOTAL_DAYS && (
+          <NextLine data-testid="path-countdown">
+            {unlockAt != null ? (
+              <>
+                Day {day + 1} opens in <strong>{countdownText(unlockAt, now)}</strong>
+              </>
+            ) : nextSoon ? (
+              <>Day {day + 1} is coming soon</>
+            ) : null}
+          </NextLine>
+        )}
         {todayDone ? (
           <ChunkyButton tone="green" onClick={onShowDone} data-testid="path-cta">
             {day < TOTAL_DAYS ? `Day ${day} done. See your score` : 'See your final score'}
@@ -378,9 +396,9 @@ const Node = styled.div<{ state: NodeState }>`
   font-size: 1.6rem;
   color: #fff;
   background: ${({ state }) =>
-    state === 'done' ? '#F9CC53' : state === 'today' ? '#FFE08A' : state === 'missed' ? '#C9CCD3' : state === 'soon' ? 'rgba(235,240,235,0.45)' : 'rgba(235,240,235,0.75)'};
+    state === 'done' ? '#F9CC53' : state === 'today' ? '#FFE08A' : state === 'soon' ? 'rgba(235,240,235,0.45)' : 'rgba(235,240,235,0.75)'};
   box-shadow: 0 12px 0
-    ${({ state }) => (state === 'done' || state === 'today' ? '#8B5E2B' : state === 'missed' ? '#8E8E99' : '#9C8F84')};
+    ${({ state }) => (state === 'done' || state === 'today' ? '#8B5E2B' : '#9C8F84')};
   color: ${({ state }) => (state === 'locked' || state === 'soon' ? '#9AA3AE' : '#fff')};
   ${({ state }) => (state === 'today' ? 'outline: 4px solid rgba(255,255,255,0.8); outline-offset: 6px;' : '')}
 `;
@@ -454,6 +472,20 @@ const FieldNote = styled.p`
   color: rgba(255, 255, 255, 0.92);
   text-align: center;
   line-height: 1.4;
+`;
+
+const NextLine = styled.div`
+  text-align: center;
+  font-weight: 700;
+  color: ${C.textSecondary};
+  margin: 0 0 10px;
+  &:empty {
+    display: none;
+  }
+  strong {
+    color: ${C.greenText};
+    font-variant-numeric: tabular-nums;
+  }
 `;
 
 const BottomBar = styled.div`

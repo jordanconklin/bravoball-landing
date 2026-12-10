@@ -2,25 +2,25 @@
 
 Page: `/tactic-2d-quiz`. Goal: see whether people come back for a daily 2D tactics quiz before it goes into the app.
 
-**Decision rule.** Of the people who finish day 1, if **25% or more** come back on day 2, build it into the app. Under **10%**, rethink it. In between, it's your call.
+**Decision rule.** Of the people who finish day 1, if **25% or more** come back for day 2 within a day of it opening (24 to 48 hours after they finished day 1), build it into the app. Under **10%**, rethink it. In between, it's your call. Each person runs on their own clock, so this is measured per person, not by calendar day (see Key queries).
 
 ## How it works
 
-1. **Before the start date** the page only shows a "Join the test" form: email, position, and a required "I am 13 or older" box. Nothing is saved unless the box is ticked (the form checks it, and the table refuses a row without it). Signups go to `tactic_quiz_signups` in the **landing site's own Supabase project**. A new address and one already signed up get the same "You're in" answer, so the form can't be used to check who joined.
-2. **Start switch.** One row in `tactic_quiz_config`. While `start_date` is empty (or in the future), the page shows the signup form. From `start_date` on, it shows the quiz: day 1 on the start date, then one day per calendar day for 7 days. After that it shows "The test week is over".
-3. **Quiz.** The app's Match Mode **key moments**, drawn and played the way the app plays them: the run-in plays into the frozen moment, Bravo asks the question, you pick A to D, then the real play runs out with the camera, step captions and step dots, and every option is graded green, yellow or red with a one-line why, plus the lesson. A path screen holds the shared path; the 8 position paths are shown locked. Everyone gets the same 5 moments each day. When the day's last moment is answered the day counts as finished; Bravo then hops to the next level and a "Day N unlocks tomorrow / stay tuned" screen offers a share button.
+1. **Join.** A new visitor sees a "Join the test" form: email, position, and a required "I am 13 or older" box. Nothing is saved unless the box is ticked (the form checks it, and the table refuses a row without it). Signups go to `tactic_quiz_signups` in the **landing site's own Supabase project**. A new address and one already signed up get the same "You're in" answer, so the form can't be used to check who joined.
+2. **Rolling days, per person.** Day 1 opens the moment someone joins ("Start Day 1"). Finishing a day (answering its 5th moment) opens the next day **for that person, exactly 24 hours later**; until then the path and the score screen show a countdown ("Day 2 opens in 23:59:45"). There is no start date and no waiting for a group. Days run 1 to 7, 5 moments each; a day whose moments haven't all passed review shows "coming soon". Days can't be missed: a person who comes back late just carries on with their next day.
+3. **Quiz.** The app's Match Mode **key moments**, drawn and played the way the app plays them: the run-in plays into the frozen moment, Bravo asks the question, you pick A to D, then the real play runs out with the camera, step captions and step dots, and every option is graded green, yellow or red with a one-line why, plus the lesson. After each reveal an optional "Was this fair? 👍 👎". A path screen holds the shared path; the 8 position paths are shown locked. Everyone gets the same 5 moments for the same day number. When the day's last moment is answered the day counts as finished; Bravo hops to the next level and the score screen offers a share button and the countdown.
 4. **Watch the real play** opens the YouTube video where the app opens it (the moment's `clipFrom` second). Taps are counted.
-5. **Daily email** (Vercel cron, 13:00 UTC = 8am New York) sends that day's link. **It only logs a dry run until you turn sending on** (step 6 below).
+5. **Reminder email** when a person's next day opens: a Vercel cron runs every hour and emails everyone whose next day has opened since their last email (so within an hour of it opening). Day 1 gets none (it opens on the page). **It only logs a dry run until you turn sending on** (step 6 below).
 
-**One clock.** The page and the email both use the date in `America/New_York` (setting `REACT_APP_TACTIC_QUIZ_TZ`), so a day starts at the same moment for everyone, wherever they are.
+**Where the days are kept.** Each browser keeps its own answers (localStorage). When someone finishes a day, the page also records it on the server (`tactic_quiz_day_completions`, server time), which is what opens the next day and times the email. A browser can only do that for its own signup: at signup it makes a private random key (64 hex characters) that is saved with the signup row, and it can then call two narrow database functions with that key, to read that person's finished days and to record one. The public key can't read the signups or the finished days at all.
 
-Progress lives in the visitor's browser (localStorage). The email's play link carries UTM tags (`utm_content=day2` and so on) but no signup id, so a forwarded email never ties someone else's browser to the sender. A browser counts as signed up only after signing up in it; on another device the page says "Come back tomorrow" instead of "We'll email you". The page removes UTM tags (and any old `u`) from the address bar straight away, so a copied link never carries them.
+**On another device.** Each reminder's play link carries the person's key (`?k=`), so opening it on a phone picks up their days and countdown there. The page takes the key and the UTM tags off the address bar straight away, so a copied page link never carries them. The trade-off: **a forwarded reminder lets whoever opens it carry on that person's quiz** (and they count as that person in analytics). It can't show their email, and the forwarded email's unsubscribe link worked that way before too. A browser keeps the first key it was given.
 
 ## Key moments
 
 - `src/features/tacticQuiz/data/key-moments.json` is generated by `node scripts/tactic-quiz/import-key-moments.js` from the app repo's branch `feat/365-match-mode-puzzles` (read only): first the app's key moments (`frontend/assets/match_mode/key_moments.json`) in their order, then every candidate that `tools/match_mode/stories/candidates/STATUS.md` marks as passing both checks, by moment number.
 - **New moments drop in without code changes:** when a candidate gets a passing row in STATUS.md (Clip check `pass` and Reviewers starting `pass`, or State `passed both checks`, or named in a one-sentence note like "round cN put kmA, kmB through the full gate: all ... match their clips ... from five blind reviewers"), run `git -C <app repo> fetch` and the importer again, then commit the JSON. STATUS.md is written in date order, so each moment's latest entry decides: a later round's passing row can bring back a moment that failed or was left out before, and a later failing row (or "fail", "retired", "rejected") drops it again. A one-sentence round note never overrides an earlier failure or "kmNN was left out"; only a later passing table row can. km46, km63, km71 and km73 (retired) are never taken. The importer prints what it took (last run: app commit 0a78fd86).
-- Day N gets moments 5N-4 to 5N, and only plays when all 5 are there. Today there are **31 moments: days 1 to 6**. Day 7 shows **"coming soon"** on the path (and sends no email) until 4 more pass; the 31st moment waits for it. **Don't flip the start switch for a 7-day test until the importer reports 35.**
+- Day N gets moments 5N-4 to 5N, and only plays when all 5 are there. Today there are **31 moments: days 1 to 6**. Day 7 shows **"coming soon"** on the path (and sends no email) until 4 more pass; the 31st moment waits for it. Once 35 are in and deployed, anyone waiting on day 7 gets its email when it has opened for them.
 - The importer keeps only what the page draws: author notes, measurement logs and on-pitch text are dropped. Copy that names a club, player or kit is reworded through `scripts/tactic-quiz/neutral-copy.json` (one line today: a kit colour in km32; the app itself now words km36 neutrally); the import stops if any name is left. Names are checked against SHA-256 hashes (`banned-names.json`), so no name is written in this repo.
 - The camera is a port of the app's (`src/features/tacticQuiz/camera.ts`, from `story_layout.dart` and `pitch_painter.dart`): it lays the pitch out in the card's pixels, keeps every dot out from under the replay button and pause tag (or the step-caption strip when there are captions), keeps players whole at the edges, and on new moments (`camera.pagerClear`, default on) out from under the step pager. The app's first ten opt out of the pager rule only, as in the app. On a 320 px phone, smaller than any box the app lays out, it may step back a little further than the app would, only when the app's search finds no clean fit. `npm test` checks all moments at a 375 px phone, a 320 px phone and the desktop column.
 - Kept from the app's data: the source note ("Positions measured frame by frame from a full-match tactical-camera video of a 2021 European club final. Our own diagram colours; no footage is stored.").
@@ -33,10 +33,10 @@ None of this has been created. Do it in this order.
 ### 1. Supabase table (landing project, not the app's database)
 
 1. In Vercel, check that `REACT_APP_SUPABASE_URL` for this site points at the **landing** Supabase project (the one with `mental_quiz_sessions`), not the BravoBall app's production database.
-2. In that project's SQL editor, paste and run `supabase/migrations/20261209120000_create_tactic_quiz_tables.sql`, then `supabase/migrations/20261209180000_tactic_quiz_email_send_status.sql` (the send log's `status` column and later fixes; safe to run again). If the first file was already applied, run only the second. (Run only these two: the older `20260326103700_revert_waitlist_changes.sql` fails on a fresh database because it drops a policy on a table that was never created.)
+2. In that project's SQL editor, paste and run, in order: `supabase/migrations/20261209120000_create_tactic_quiz_tables.sql`, `supabase/migrations/20261209180000_tactic_quiz_email_send_status.sql` (the send log's `status` column) and `supabase/migrations/20261210120000_tactic_quiz_rolling_days.sql` (the rolling schedule: the private key per signup, `tactic_quiz_day_completions` and its two functions). Skip any you've already applied; the second and third are safe to run again. (Run only these: the older `20260326103700_revert_waitlist_changes.sql` fails on a fresh database because it drops a policy on a table that was never created.)
 3. Copy the project's **service role key** (Settings, API). It goes in Vercel as `SUPABASE_SERVICE_ROLE_KEY` only. Never give it a `REACT_APP_` name, or it ships to every browser.
 
-What the anon key (the page) can do: add a signup and read the start date. It can't read emails, change the start date or read the send log. Because the anon key is public, a script could still add rows directly, so the table caps signups at 120 per 10 minutes and 2,000 in total (the server sets each row's time, so the cap can't be dodged). Check the dry-run count (step 6) before approving a send.
+What the anon key (the page) can do: add a signup (with its private key), and, given a signup's private key, read that one person's finished days or record one (`tactic_quiz_progress`, `tactic_quiz_complete_day`; a later day only once the day before is done and 24 hours have passed, on the server's clock). It can't read emails, other people's days or the send log. The old start-date table (`tactic_quiz_config`) is retired: nothing reads it. Because the anon key is public, a script could still add rows directly, so the table caps signups at 120 per 10 minutes and 2,000 in total (the server sets each row's time, so the cap can't be dodged). Check the dry-run count (step 6) before approving a send.
 
 ### 2. PostHog project "Web Quiz"
 
@@ -62,7 +62,7 @@ Set these for **Production only**. `REACT_APP_*` values are baked in at build ti
 | `REACT_APP_SUPABASE_ANON_KEY` | page | already set |
 | `REACT_APP_POSTHOG_WEB_QUIZ_KEY` | page | Web Quiz project key |
 | `REACT_APP_POSTHOG_WEB_QUIZ_HOST` | page | optional, EU host only |
-| `REACT_APP_TACTIC_QUIZ_DAYS`, `REACT_APP_TACTIC_QUIZ_PER_DAY`, `REACT_APP_TACTIC_QUIZ_TZ` | page + cron | optional; defaults 7, 5, `America/New_York` |
+| `REACT_APP_TACTIC_QUIZ_DAYS`, `REACT_APP_TACTIC_QUIZ_PER_DAY` | page + cron | optional; defaults 7, 5 |
 | `SUPABASE_SERVICE_ROLE_KEY` | cron + unsubscribe | landing project service role key (secret) |
 | `SUPABASE_URL` | cron + unsubscribe | optional; defaults to `REACT_APP_SUPABASE_URL` |
 | `CRON_SECRET` | cron | a random string of 32+ characters. Vercel sends it with each cron call; anything without it gets 401 |
@@ -74,45 +74,41 @@ Set these for **Production only**. `REACT_APP_*` values are baked in at build ti
 
 Keeping test data apart: previews never write to the live table or send events (live host check above), and the cron only runs on production. If the existing `REACT_APP_SUPABASE_*` values are also set for Preview, that's fine for this page.
 
-### 5. Start switch (once enough have signed up and the importer reports 35 moments)
+### 5. Opening the test
+
+There is no start switch: once the Production deploy has the variables above, the page is open and everyone starts their own day 1 when they join. Share the link (with UTM tags, e.g. `?utm_source=instagram`).
+
+**The reminder cron runs every hour** (`vercel.json`). Vercel's Hobby plan only allows crons once a day, and a deploy with an hourly cron fails there. On Hobby, either move the project to Pro, or change the schedule in `vercel.json` to once a day (emails then go out up to a day late) and call the endpoint hourly from another scheduler with the `CRON_SECRET` header.
 
 Count signups (Supabase SQL editor):
 
 ```sql
 select count(*) from tactic_quiz_signups where unsubscribed_at is null;
 select coalesce(utm_source, '(none)') as source, count(*) from tactic_quiz_signups group by 1 order by 2 desc;
+-- Where people are: how many have finished each day.
+select day, count(*) from tactic_quiz_day_completions group by day order by day;
 ```
-
-Set the start date (a New York date). It takes effect on the next page load, no deploy needed. Setting it a day ahead is fine; the page keeps showing the signup form until then.
-
-```sql
-update tactic_quiz_config set start_date = '2026-12-15', updated_at = now();
-```
-
-To pause or undo: `update tactic_quiz_config set start_date = null, updated_at = now();`
-
-If you set the start date after 13:00 UTC on the start day itself, that day's cron has already run: send day 1 by hand (step 6, without `?dry_run=1`).
 
 ### 6. Approving the first email
 
-Until `TACTIC_QUIZ_EMAIL_ENABLED` is exactly `true`, every cron run is a dry run: it logs one line per person with the address redacted (`j***@e***.com`), the signup id (first 8 characters) and the subject, and sends nothing.
+Until `TACTIC_QUIZ_EMAIL_ENABLED` is exactly `true`, every cron run is a dry run: it logs one line per person whose next day has opened, with the day, when it opened, the address redacted (`j***@e***.com`), the signup id (first 8 characters) and the subject, and sends nothing.
 
-1. Before the start day, run a dry run yourself and read it in Vercel's function logs (or the JSON reply):
+1. Once people have finished day 1, run a dry run yourself and read it in Vercel's function logs (or the JSON reply, e.g. `{"status":"dry-run","count":3,"skipped":0,"byDay":{"2":3}}`):
    ```bash
-   curl -H "Authorization: Bearer $CRON_SECRET" "https://www.yourdomain.com/api/tactic-quiz/daily-email?dry_run=1"
+   curl -H "Authorization: Bearer $CRON_SECRET" "https://www.yourdomain.com/api/tactic-quiz/reminders?dry_run=1"
    ```
-   It says `not-started` until the start date is set, `outside-test` before day 1, and `no-moments` for a day whose moments haven't passed review yet.
-2. If the count and subject look right, set `TACTIC_QUIZ_EMAIL_ENABLED=true` in Vercel Production and redeploy. That is the approval: the next cron (13:00 UTC) sends that day's email. To send right away, call the same URL without `?dry_run=1`.
+   Nobody shows up until their next day has opened (24 hours after they finished the day before), and nobody for a day whose moments haven't all passed review.
+2. If the count and subjects look right, set `TACTIC_QUIZ_EMAIL_ENABLED=true` in Vercel Production and redeploy. That is the approval: the next hourly run emails everyone whose next day has opened and who hasn't had that day's email (including anyone whose day opened while sending was off). To send right away, call the same URL without `?dry_run=1`.
 3. Each person gets each day's email at most once. Their row in `tactic_quiz_email_sends` is claimed just before sending, and is only freed when Resend clearly refused the request (nothing went out), so the next run tries them again. If Resend gives no clear answer (a timeout, a dropped connection, a 5xx), the row stays as `unknown` and that person is not retried that day: a missed email rather than a double one. Retries and overlapping runs can't double-send.
    - Emails go out in batches of 100. An address that can't work is skipped before sending (`failed`). If Resend still refuses a batch over one message, that batch is sent one at a time, each with its own idempotency key (person + day), so one bad address only skips that person.
-   - Each row's `status` is `sent`, `failed`, `unknown` or `claimed` (being sent). The logs show addresses redacted. To see the day: `select status, count(*) from tactic_quiz_email_sends where day = 1 group by status;`
+   - Each row's `status` is `sent`, `failed`, `unknown` or `claimed` (being sent). The logs show addresses redacted. By day: `select day, status, count(*) from tactic_quiz_email_sends group by 1, 2 order by 1, 2;`
 4. To stop all emails, remove `TACTIC_QUIZ_EMAIL_ENABLED` and redeploy.
 
 Every email has a "Stop these emails" link and a one-click `List-Unsubscribe` header (`/api/tactic-quiz/unsubscribe`). The link opens a page with a button, so email scanners can't unsubscribe anyone.
 
 ## Analytics
 
-Project: PostHog **Web Quiz**, live host only. Events carry PostHog's anonymous id and, after signing up in that browser, `signup_hash`: a one-way SHA-256 hash of the signup's Supabase row id, worked out in the page. It is also the identified person id. The raw row id never reaches PostHog, as the person id or as a property: it is the key that unsubscribes someone, and the hash can't be turned back into it. The page also drops any property value that looks like a raw row id, as a last guard. No email, no name.
+Project: PostHog **Web Quiz**, live host only. Events carry PostHog's anonymous id and, after signing up in that browser (or opening the person's reminder link on another device, where the server hands the page the hash for their key), `signup_hash`: a one-way SHA-256 hash of the signup's Supabase row id, worked out in the page. It is also the identified person id. The raw row id never reaches PostHog, as the person id or as a property: it is the key that unsubscribes someone, and the hash can't be turned back into it. The page also drops any property value that looks like a raw row id, as a last guard. No email, no name.
 
 To match a PostHog person to a signup row (only someone with access to Supabase can do this), hash the rows in the Supabase SQL editor and look up the `signup_hash`:
 
@@ -125,7 +121,8 @@ from tactic_quiz_signups;
 |---|---|---|
 | `signup_page_view` | the signup form is shown | |
 | `signup` | a new signup is saved | `position` (plus `signup_hash`, registered on this and every later event) |
-| `day_visit` | first page visit on a test day, per browser | `day`, `is_return`, `first_day` |
+| `day_visit` | first time a day is open on the page, per browser | `day`, `is_return`, `first_day`, `hours_since_unlock` (hours since that day opened for this person; empty for day 1) |
+| `countdown_view` | the page is opened while the next day is still closed (once per load) | `day` (the closed day), `hours_left` |
 | `quiz_start` | taps Start or Keep going | `day`, `resumed` |
 | `puzzle_answered` | picks an option (once per moment) | `day`, `puzzle_id`, `puzzle_index`, `role`, `option_id`, `shade`, `correct`, `time_ms` |
 | `day_complete` | answers the day's last moment | `day`, `score`, `out_of` |
@@ -137,23 +134,57 @@ from tactic_quiz_signups;
 
 ### Key queries (PostHog, SQL insight)
 
-**Day 2 return of day 1 finishers** (the decision number). Add `AND properties.signed_up = true` to both parts to count only the signup group. `person_id` is PostHog's person: for a signed-up browser it is the one identified by `signup_hash`, never the raw row id.
+**Return within a day of the next day opening** (the decision number is the `finished_day = 1` row). Per person: each person's next day opens 24 hours after they finished the day before, so "came back" means their first visit to day N+1 was 24 to 48 hours after they finished day N. People whose 48 hours aren't up yet are left out, so the share isn't dragged down by people who still have time. `person_id` is PostHog's person: for a signed-up browser it is the one identified by `signup_hash`, never the raw row id. Add `AND properties.signed_up = true` to both parts to count only browsers tied to a signup.
 
 ```sql
 WITH
-  finished_d1 AS (
-    SELECT DISTINCT person_id FROM events
-    WHERE event = 'day_complete' AND toInt(properties.day) = 1
+  finished AS (
+    SELECT person_id, toInt(properties.day) AS day, min(timestamp) AS done_at
+    FROM events
+    WHERE event = 'day_complete' AND properties.quiz = 'tactic-2d-quiz'
+    GROUP BY person_id, day
   ),
-  back_d2 AS (
-    SELECT DISTINCT person_id FROM events
-    WHERE event = 'day_visit' AND toInt(properties.day) = 2
+  visits AS (
+    SELECT person_id, toInt(properties.day) AS day, min(timestamp) AS seen_at
+    FROM events
+    WHERE event = 'day_visit' AND properties.quiz = 'tactic-2d-quiz'
+    GROUP BY person_id, day
   )
 SELECT
-  count() AS day1_finishers,
-  countIf(person_id IN (SELECT person_id FROM back_d2)) AS came_back_day2,
-  round(100 * came_back_day2 / day1_finishers, 1) AS return_pct
-FROM finished_d1
+  f.day AS finished_day,
+  count() AS finishers,
+  countIf(v.seen_at >= f.done_at + INTERVAL 24 HOUR AND v.seen_at < f.done_at + INTERVAL 48 HOUR) AS back_within_a_day,
+  countIf(v.seen_at >= f.done_at + INTERVAL 48 HOUR) AS back_later,
+  round(100 * back_within_a_day / finishers, 1) AS return_pct
+FROM finished f
+LEFT JOIN visits v ON v.person_id = f.person_id AND v.day = f.day + 1
+WHERE f.done_at < now() - INTERVAL 48 HOUR
+GROUP BY finished_day
+ORDER BY finished_day
+```
+
+**How soon people come back after a day opens** (from `hours_since_unlock` on each day's first visit)
+
+```sql
+SELECT
+  toInt(properties.day) AS day,
+  count() AS visits,
+  countIf(toFloat(properties.hours_since_unlock) < 24) AS within_a_day,
+  round(quantile(0.5)(toFloat(properties.hours_since_unlock)), 1) AS median_hours
+FROM events
+WHERE event = 'day_visit' AND toInt(properties.day) >= 2 AND properties.quiz = 'tactic-2d-quiz'
+GROUP BY day
+ORDER BY day
+```
+
+**Looked in before the next day opened** (people checking the countdown)
+
+```sql
+SELECT toInt(properties.day) AS closed_day, uniq(person_id) AS people, round(median(toFloat(properties.hours_left)), 1) AS median_hours_left
+FROM events
+WHERE event = 'countdown_view'
+GROUP BY closed_day
+ORDER BY closed_day
 ```
 
 **Completion per day**
@@ -184,16 +215,6 @@ FROM events
 WHERE event IN ('watch_real_play_tap', 'share_tap')
 GROUP BY event, day
 ORDER BY event, day
-```
-
-**Return visits by day**
-
-```sql
-SELECT toInt(properties.day) AS day, countIf(properties.is_return = true) AS returning, count() AS visitors
-FROM events
-WHERE event = 'day_visit'
-GROUP BY day
-ORDER BY day
 ```
 
 **Hardest moments**
@@ -269,10 +290,10 @@ FROM latest
 ## Local run
 
 ```bash
-supabase start            # run with only the two tactic quiz migrations if the old one fails
+supabase start            # run with only the three tactic quiz migrations if the old one fails
 npm start                 # http://localhost:3000/tactic-2d-quiz
 ```
 
-Put the local `API_URL` and `ANON_KEY` from `supabase status` into `.env.development.local` as `REACT_APP_SUPABASE_URL` and `REACT_APP_SUPABASE_ANON_KEY`, plus `REACT_APP_TACTIC_QUIZ_ALLOW_TEST_WRITES=true` so the local copy writes to the local table. In local and preview builds, `?preview_day=0..8` skips the start switch (0 = signup, 8 = ended) and `?reset=1` clears this browser's progress. A local development build (`npm start`) clears it on every page load anyway, so each reload starts fresh; production and preview builds never do that.
+Put the local `API_URL` and `ANON_KEY` from `supabase status` into `.env.development.local` as `REACT_APP_SUPABASE_URL` and `REACT_APP_SUPABASE_ANON_KEY`, plus `REACT_APP_TACTIC_QUIZ_ALLOW_TEST_WRITES=true` so the local copy writes to the local table. In local and preview builds, `?preview_day=0..8` skips the schedule (0 = signup, 1 to 7 = that day open now, 8 = the end) and `?reset=1` clears this browser's progress. Without `REACT_APP_TACTIC_QUIZ_ALLOW_TEST_WRITES=true` a local copy saves nothing and plays from the browser alone (the 24-hour wait still applies). A local development build (`npm start`) clears it on every page load anyway, so each reload starts fresh; production and preview builds never do that.
 
-Tests: `npm test` (page, data rules, the story engine, screens) and `npm run test:api` (email cron: dry run by default, redaction, once per day, bad addresses, unclear sends, the shared clock, days without moments; the importer's STATUS.md rule and name check). `npm test` also checks that no PostHog call carries a raw row id.
+Tests: `npm test` (page, data rules, the story engine, screens) and `npm run test:api` (reminders: who is due on their own clock, dry run by default, redaction, once per person and day, bad addresses, unclear sends, days without moments; the importer's STATUS.md rule and name check). `npm test` also checks that no PostHog call carries a raw row id.

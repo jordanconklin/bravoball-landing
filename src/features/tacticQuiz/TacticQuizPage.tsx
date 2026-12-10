@@ -1,16 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import styled from '@emotion/styled';
-import { identifySignup, initAnalytics, track } from './analytics';
-import { createSignup, fetchStartDate } from './api';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { identifyHash, identifySignup, initAnalytics, track } from './analytics';
+import { completeDay, createSignup, fetchProgress } from './api';
 import { TOTAL_DAYS } from './config';
-import { Phase, phaseFor, testDateString } from './dayclock';
 import { DayCompleteScreen } from './DayCompleteScreen';
 import { PathScreen } from './PathScreen';
 import {
   FairVote,
+  LocalPlayer,
   Utm,
+  applyServerCompletions,
   clearTestStorage,
+  completionsOf,
   dayProgress,
+  getAccessToken,
+  getLocalPlayer,
   getSignupId,
   getStoredUtm,
   loadProgress,
@@ -19,28 +22,25 @@ import {
   recordAnswer,
   recordDayVisit,
   recordFairVote,
+  setAccessToken,
+  setLocalPlayer,
   setSignupId,
   storeUtmIfFirst,
-  totalCorrect,
 } from './progress';
 import { momentsForDay } from './moments';
+import { Schedule, scheduleFor, unlockAtFor } from './schedule';
 import { Story } from './story';
 import { StoryAnswer, StoryPuzzleScreen } from './StoryPuzzleScreen';
 import { dayScore } from './share';
 import { SignupScreen } from './SignupScreen';
-import { C, Column, Screen } from './ui';
+import { Column, Screen } from './ui';
 
 const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'] as const;
+const TOKEN = /^[0-9a-f]{64}$/;
 
-/** Local and preview builds only: ?preview_day=0..8 skips the start switch. */
+/** Local and preview builds only: ?preview_day=0..8 opens that day straight away. */
 const previewAllowed = () =>
   process.env.NODE_ENV !== 'production' || process.env.REACT_APP_TACTIC_QUIZ_PREVIEW === 'true';
-
-/**
- * Reads the link's UTM tags, stores them, then takes them (and any old ?u=)
- * off the address bar so a copied link never carries them.
- */
-let taken: { previewDay: number | null; visitUtm: Utm } | null = null;
 
 /**
  * Whether this page load clears this browser's quiz progress: always in a
@@ -48,13 +48,20 @@ let taken: { previewDay: number | null; visitUtm: Utm } | null = null;
  * allowed. A production build (NODE_ENV 'production') only with ?reset=1 on a
  * preview deploy that turned previews on, never on its own.
  */
+export function shouldResetOnLoad(nodeEnv: string | undefined, preview: boolean, resetParam: boolean): boolean {
+  return nodeEnv === 'development' || (preview && resetParam);
+}
+
+/**
+ * Reads the link's access key (?k=, from the person's own email) and UTM
+ * tags, stores them, then takes them (and any old ?u=) off the address bar so
+ * a copied link never carries them.
+ */
+let taken: { previewDay: number | null; visitUtm: Utm } | null = null;
+
 /** Tests only: forget this load's URL reading, as a new page load would. */
 export function newPageLoadForTests() {
   taken = null;
-}
-
-export function shouldResetOnLoad(nodeEnv: string | undefined, preview: boolean, resetParam: boolean): boolean {
-  return nodeEnv === 'development' || (preview && resetParam);
 }
 
 function takeUrlParams(): { previewDay: number | null; visitUtm: Utm } {
@@ -73,8 +80,12 @@ function takeUrlParams(): { previewDay: number | null; visitUtm: Utm } {
     url.searchParams.delete(k);
   }
   storeUtmIfFirst(utm);
-  // Old links may carry a row id (?u=). It is ignored: a forwarded link must
-  // not tie a new browser to the sender's signup. Only signing up here does.
+  // The person's key from their email link: this browser keeps the first
+  // key it was given (its own signup's, or the first link's).
+  const k = url.searchParams.get('k');
+  if (k && TOKEN.test(k) && !getAccessToken()) setAccessToken(k);
+  url.searchParams.delete('k');
+  // Old links may carry a row id (?u=). It is ignored.
   url.searchParams.delete('u');
   let previewDay: number | null = null;
   if (previewAllowed()) {
@@ -86,75 +97,148 @@ function takeUrlParams(): { previewDay: number | null; visitUtm: Utm } {
   return taken;
 }
 
-function previewPhase(day: number): Phase {
-  if (day < 1) return { kind: 'signup' };
-  if (day > TOTAL_DAYS) return { kind: 'ended' };
-  return { kind: 'quiz', day };
-}
-
-type Loaded = Phase | { kind: 'loading' } | { kind: 'error' };
+type Phase = { kind: 'loading' } | { kind: 'signup' } | { kind: 'quiz' };
 type View = 'path' | 'puzzle' | 'done';
 
+const hoursBetween = (from: number, to: number) => Math.round(((to - from) / 3600000) * 10) / 10;
+
 export default function TacticQuizPage() {
-  const [phase, setPhase] = useState<Loaded>({ kind: 'loading' });
-  const [signupId, setSignupIdState] = useState<string | null>(null);
+  const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
+  const [token, setToken] = useState<string | null>(null);
+  const [localPlayer, setLocalPlayerState] = useState<LocalPlayer | null>(null);
   const [progress, setProgress] = useState(loadProgress);
   const [view, setView] = useState<View>('path');
+  const [previewDay, setPreviewDay] = useState<number | null>(null);
+  // The server's clock minus this browser's, once known.
+  const [offset, setOffset] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  // The day the score screen is for (it stays put if the next day opens).
+  const [doneDay, setDoneDay] = useState(1);
+
+  // Sends days finished here (in order) that the server hasn't recorded, and
+  // takes the server's times back.
+  const syncUp = useCallback(async (key: string, server: Record<number, number>) => {
+    const local = completionsOf(loadProgress());
+    let merged = { ...server };
+    for (let d = 1; d <= TOTAL_DAYS && local[d] != null; d++) {
+      if (merged[d] != null) continue;
+      const at = await completeDay(key, d);
+      if (at == null) break;
+      merged = { ...merged, [d]: at };
+    }
+    setProgress(applyServerCompletions(merged));
+  }, []);
 
   useEffect(() => {
     document.title = 'Tactical IQ test | BravoBall';
-    const { previewDay, visitUtm } = takeUrlParams();
+    const { previewDay: pd, visitUtm } = takeUrlParams();
     const id = getSignupId();
-    setSignupIdState(id);
+    const key = getAccessToken();
+    const player = getLocalPlayer();
+    setToken(key);
+    setLocalPlayerState(player);
     setProgress(loadProgress());
     initAnalytics(getStoredUtm(), visitUtm, id);
-    if (previewDay != null) {
-      setPhase(previewPhase(previewDay));
+    if (pd != null) {
+      setPreviewDay(pd);
+      setPhase(pd < 1 ? { kind: 'signup' } : { kind: 'quiz' });
       return;
     }
+    if (!key && !player) {
+      setPhase({ kind: 'signup' });
+      return;
+    }
+    // Play from what this browser knows at once; the server's record (days
+    // finished on another device, its clock) follows.
+    setPhase({ kind: 'quiz' });
+    if (!key) return;
     let cancelled = false;
-    fetchStartDate()
-      .then((start) => !cancelled && setPhase(phaseFor(start, testDateString())))
-      .catch((err) => {
-        console.error('Could not load the test start date', err);
-        if (!cancelled) setPhase({ kind: 'error' });
-      });
+    fetchProgress(key)
+      .then(async (server) => {
+        if (cancelled || !server) return;
+        setOffset(server.clockOffset);
+        if (server.signupHash && !id) identifyHash(server.signupHash);
+        await syncUp(key, server.completions);
+      })
+      .catch((err) => console.error("Could not load this player's days", err));
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [syncUp]);
 
-  const day = phase.kind === 'quiz' ? phase.day : 0;
+  const done = useMemo(() => completionsOf(progress), [progress]);
+  const sched: Schedule = useMemo(() => {
+    if (previewDay != null) {
+      return previewDay > TOTAL_DAYS ? { kind: 'ended', day: TOTAL_DAYS } : { kind: 'play', day: Math.max(1, previewDay) };
+    }
+    return scheduleFor(done, now + offset);
+  }, [previewDay, done, now, offset]);
+  const day = sched.day;
+  // When the next day opens on this browser's clock (the countdown's target).
+  const unlockAt = sched.kind === 'wait' ? sched.unlockAt - offset : null;
 
+  // The countdown ticks while the next day is closed; at zero the day opens.
+  useEffect(() => {
+    if (sched.kind !== 'wait') return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [sched.kind]);
+
+  const signedUp = !!token || localPlayer === 'exists';
+
+  // Visits: once per day per browser, with how many hours after the day
+  // opened (the return measure); and a look while the next day is closed.
+  const seenWait = useRef<number | null>(null);
   useEffect(() => {
     if (phase.kind === 'signup') track('signup_page_view', {});
-    if (phase.kind === 'quiz') {
-      const visit = recordDayVisit(phase.day);
+    if (phase.kind !== 'quiz') return;
+    if (sched.kind === 'play') {
+      const visit = recordDayVisit(sched.day);
       if (visit.firstToday) {
-        track('day_visit', { day: phase.day, is_return: visit.isReturn, first_day: visit.firstDay });
+        const opened = previewDay == null ? unlockAtFor(done, sched.day) : null;
+        track('day_visit', {
+          day: sched.day,
+          is_return: visit.isReturn,
+          first_day: visit.firstDay,
+          hours_since_unlock: opened ? hoursBetween(opened, Date.now() + offset) : null,
+        });
       }
     }
-  }, [phase]);
+    if (sched.kind === 'wait' && seenWait.current !== sched.day) {
+      seenWait.current = sched.day;
+      track('countdown_view', { day: sched.day + 1, hours_left: hoursBetween(Date.now() + offset, sched.unlockAt) });
+    }
+    // Only when the phase or the day changes, not on every countdown tick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase.kind, sched.kind, sched.day]);
 
-  const moments = useMemo(() => (day ? momentsForDay(day) : []), [day]);
+  // The day being played, or just finished (its last answer is still on screen).
+  const moments = useMemo(() => momentsForDay(day), [day]);
   const today = dayProgress(progress, day);
   const hop = view === 'path' && !!today.completedAt && !today.hopShown;
 
-  const handleSignup = useCallback(
-    async (input: { email: string; position: string; isThirteenOrOlder: boolean }) => {
-      const result = await createSignup({ ...input, utm: getStoredUtm() });
-      if (result.status === 'created') {
-        setSignupId(result.id);
-        setSignupIdState(result.id);
-        // PostHog only ever gets the hash of the row id (identify registers
-        // it as signup_hash on this and every later event).
-        await identifySignup(result.id);
-        track('signup', { position: input.position });
-      }
-      return result.status;
-    },
-    []
-  );
+  const handleSignup = useCallback(async (input: { email: string; position: string; isThirteenOrOlder: boolean }) => {
+    const result = await createSignup({ ...input, utm: getStoredUtm() });
+    if (result.status === 'created') {
+      setSignupId(result.id);
+      setAccessToken(result.token);
+      setToken(result.token);
+      // PostHog only ever gets the hash of the row id (identify registers
+      // it as signup_hash on this and every later event).
+      await identifySignup(result.id);
+      track('signup', { position: input.position });
+    } else {
+      // Already joined, or a test copy: the same reply, and they play here.
+      setLocalPlayer(result.status);
+      setLocalPlayerState(result.status);
+    }
+    return result.status;
+  }, []);
+
+  const startPlaying = useCallback(() => {
+    setView('path');
+    setPhase({ kind: 'quiz' });
+  }, []);
 
   const handleAnswer = useCallback(
     (story: Story, index: number, answer: StoryAnswer) => {
@@ -172,15 +256,23 @@ export default function TacticQuizPage() {
         time_ms: answer.ms,
       });
       // The day counts as finished on its last answer, whether or not
-      // "Finish day" is tapped afterwards.
+      // "Finish day" is tapped afterwards. The server records it too: that
+      // opens the next day for this person 24 hours later and times the email.
       const all = momentsForDay(day);
       if (!before.completedAt && all.every((m) => dayProgress(next, day).answers[m.id])) {
-        next = markDayComplete(day);
+        next = markDayComplete(day, new Date(Date.now() + offset));
         track('day_complete', { day, score: dayScore(next, day), out_of: all.length });
+        if (token && previewDay == null) {
+          completeDay(token, day)
+            .then((at) => {
+              if (at != null) setProgress(applyServerCompletions({ [day]: at }));
+            })
+            .catch((err) => console.error('Could not record the finished day', err));
+        }
       }
       setProgress(next);
     },
-    [day]
+    [day, offset, token, previewDay]
   );
 
   // "Was this fair?": optional, one vote per moment per browser, changeable.
@@ -202,41 +294,17 @@ export default function TacticQuizPage() {
     [day]
   );
 
-  const handleFinish = useCallback(() => setView('path'), []);
+  const showDone = useCallback(() => {
+    setDoneDay(day);
+    setView('done');
+  }, [day]);
 
   if (phase.kind === 'loading') return <Shell />;
-
-  if (phase.kind === 'error') {
-    return (
-      <Shell>
-        <Center>
-          <img src="/bravo.PNG" alt="Bravo" width={110} height={110} />
-          <h1>Bravo dropped the ball</h1>
-          <p>We could not load the test. Refresh the page to try again.</p>
-        </Center>
-      </Shell>
-    );
-  }
 
   if (phase.kind === 'signup') {
     return (
       <Shell>
-        <SignupScreen onSubmit={handleSignup} />
-      </Shell>
-    );
-  }
-
-  if (phase.kind === 'ended') {
-    return (
-      <Shell>
-        <Center data-testid="test-ended">
-          <img src="/bravo.PNG" alt="Bravo" width={110} height={110} />
-          <h1>The test week is over</h1>
-          <p>
-            Thanks for playing! You made {totalCorrect(progress)} pro moves. Keep training with BravoBall in the app.
-          </p>
-          <a href="/">Get the BravoBall app</a>
-        </Center>
+        <SignupScreen onSubmit={handleSignup} onStart={startPlaying} />
       </Shell>
     );
   }
@@ -248,15 +316,18 @@ export default function TacticQuizPage() {
           day={day}
           progress={progress}
           hop={hop}
+          unlockAt={unlockAt}
+          nextSoon={sched.kind === 'soon'}
+          now={now}
           onHopDone={() => {
             setProgress(markHopShown(day));
-            setView('done');
+            showDone();
           }}
           onStart={() => {
             track('quiz_start', { day, resumed: Object.keys(today.answers).length > 0 });
             setView('puzzle');
           }}
-          onShowDone={() => setView('done')}
+          onShowDone={showDone}
         />
       )}
       {view === 'puzzle' && (
@@ -268,15 +339,19 @@ export default function TacticQuizPage() {
           onWatch={(p) => track('watch_real_play_tap', { day, puzzle_id: p.id, answered: !!today.answers[p.id] })}
           onFairVote={handleFairVote}
           onClose={() => setView('path')}
-          onFinish={handleFinish}
+          onFinish={() => setView('path')}
         />
       )}
       {view === 'done' && (
         <DayCompleteScreen
-          day={day}
+          day={doneDay}
           progress={progress}
-          signedUp={!!signupId}
-          onShare={(method, score) => track('share_tap', { day, score, method })}
+          signedUp={signedUp}
+          unlockAt={sched.kind === 'wait' && sched.day === doneDay ? unlockAt : null}
+          nextSoon={sched.kind === 'soon' && sched.day === doneDay}
+          nextOpen={sched.kind === 'play' && sched.day === doneDay + 1}
+          now={now}
+          onShare={(method, score) => track('share_tap', { day: doneDay, score, method })}
           onBack={() => setView('path')}
         />
       )}
@@ -291,21 +366,3 @@ function Shell({ children }: { children?: React.ReactNode }) {
     </Screen>
   );
 }
-
-const Center = styled.div`
-  margin: 16vh 24px 0;
-  text-align: center;
-  h1 {
-    font-size: 1.8rem;
-    margin: 14px 0 8px;
-  }
-  p {
-    color: #55555f;
-    font-size: 1.05rem;
-    line-height: 1.5;
-  }
-  a {
-    color: ${C.greenText};
-    font-weight: 700;
-  }
-`;

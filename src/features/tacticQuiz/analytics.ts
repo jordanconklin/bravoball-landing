@@ -11,6 +11,7 @@ export type QuizEvent =
   | 'signup_page_view'
   | 'signup'
   | 'day_visit'
+  | 'countdown_view'
   | 'quiz_start'
   | 'puzzle_answered'
   | 'puzzle_fair_vote'
@@ -114,7 +115,15 @@ export async function identifySignup(signupId: string): Promise<void> {
   rawIds.add(signupId.toLowerCase());
   if (!ready) return;
   const hash = await hashSignupId(signupId);
-  if (!hash) return;
+  if (hash) identifyHash(hash);
+}
+
+/**
+ * Ties this browser to the signup by the hash itself (another device, given
+ * it by the server for the person's access key).
+ */
+export function identifyHash(hash: string) {
+  if (!ready || !/^[0-9a-f]{64}$/.test(hash)) return;
   posthog.identify(hash);
   posthog.register({ signup_hash: hash, signed_up: true });
 }

@@ -12,12 +12,6 @@ export const TOTAL_DAYS = int(process.env.REACT_APP_TACTIC_QUIZ_DAYS, 7, 1, 14);
 export const PUZZLES_PER_DAY = int(process.env.REACT_APP_TACTIC_QUIZ_PER_DAY, 5, 1, 10);
 
 /**
- * The one clock everyone's day follows (page and email), so a day starts at
- * the same moment for every player: midnight in this time zone.
- */
-export const TIME_ZONE = process.env.REACT_APP_TACTIC_QUIZ_TZ || 'America/New_York';
-
-/**
  * The production site's host name (e.g. www.example.com). Only that host writes
  * signups to the live table and sends analytics; every other host (a Vercel
  * preview, localhost) is a test copy. Unset means nothing is live: safe by default.
