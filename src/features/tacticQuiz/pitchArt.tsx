@@ -3,7 +3,6 @@ import { P } from './story';
 
 export const PITCH_LENGTH = 105;
 export const PITCH_WIDTH = 68;
-const MARGIN = 3;
 
 // Same palette as the app's PitchColors (our own colours, not either team's kit).
 export const PITCH = {
@@ -37,82 +36,6 @@ export interface ViewBox {
  * story's own camera may zoom to 12 m; the automatic framing keeps 35 m across
  * and 53 m along. `topFrac` of the height is left free at the top for the HUD.
  */
-export function frameView(
-  points: P[],
-  opts: { aspect: number; authored: boolean; topFrac?: number }
-): ViewBox {
-  const pad = opts.authored ? 3 : 9;
-  const minAcross = opts.authored ? 12 : 35;
-  const minAlong = opts.authored ? 12 : 53;
-  const xs = points.map(sx);
-  const ys = points.map(sy);
-  const x0 = Math.min(...xs) - pad;
-  const x1 = Math.max(...xs) + pad;
-  const y0 = Math.min(...ys) - pad;
-  const y1 = Math.max(...ys) + pad;
-  const topFrac = opts.topFrac ?? 0;
-  let w = Math.max(x1 - x0, minAcross);
-  let h = Math.max(y1 - y0, minAlong) / (1 - topFrac);
-  if (w / h > opts.aspect) h = w / opts.aspect;
-  else w = h * opts.aspect;
-  const maxH = PITCH_LENGTH + 2 * MARGIN;
-  if (h > maxH / (1 - topFrac)) {
-    h = maxH / (1 - topFrac);
-    w = h * opts.aspect;
-  }
-  const cx = (x0 + x1) / 2;
-  // The free band sits on top, so the framed area is centred below it.
-  const cy = (y0 + y1) / 2 - (h * topFrac) / 2;
-  const clamp = (c: number, half: number, lo: number, hi: number) =>
-    hi - lo <= 2 * half ? (lo + hi) / 2 : Math.min(Math.max(c, lo + half), hi - half);
-  const fx = clamp(cx, w / 2, -MARGIN, PITCH_WIDTH + MARGIN);
-  const fy = clamp(cy, h / 2, -MARGIN - h * topFrac, PITCH_LENGTH + MARGIN);
-  return { x: fx - w / 2, y: fy - h / 2, w, h };
-}
-
-/** The step pager's size in CSS pixels (as drawn by StoryPuzzleScreen's StepPill). */
-export function pagerSize(steps: number): { w: number; h: number } {
-  return { w: 2 * 30 + steps * 14 + 8, h: 32 };
-}
-
-/**
- * The app's camera.pagerClear: no [clear] point's dot may sit under the step
- * pager in the drawing's bottom-right corner ([inset] px in). If one does,
- * the view steps back (zooms out a little at a time, first about its centre,
- * then holding its top-left so the play slides away from the corner) until
- * none does. Unchanged if nothing is under it or nothing clears it.
- */
-export function clearPagerCorner(
-  view: ViewBox,
-  clear: P[],
-  opts: { widthPx: number; pager: { w: number; h: number }; inset?: number }
-): ViewBox {
-  const inset = opts.inset ?? 8;
-  const under = (v: ViewBox) => {
-    const scale = opts.widthPx / v.w; // px per metre
-    const r = Math.max(5, 1.55 * Math.sqrt(scale * 4)) / scale + 2 / scale; // a dot's radius, plus a little
-    const x1 = v.x + v.w - inset / scale + r;
-    const x0 = x1 - r - opts.pager.w / scale - r;
-    const y1 = v.y + v.h - inset / scale + r;
-    const y0 = y1 - r - opts.pager.h / scale - r;
-    return clear.some((p) => {
-      const X = sx(p);
-      const Y = sy(p);
-      return X > x0 && X < x1 && Y > y0 && Y < y1;
-    });
-  };
-  if (!clear.length || !under(view)) return view;
-  for (let z = 1.04; z <= 2.0001; z += 0.04) {
-    for (const anchor of [0.5, 0.25, 0]) {
-      const w = view.w * z;
-      const h = view.h * z;
-      const v = { x: view.x - (w - view.w) * anchor, y: view.y - (h - view.h) * anchor, w, h };
-      if (!under(v)) return v;
-    }
-  }
-  return view;
-}
-
 export function lerpView(a: ViewBox, b: ViewBox, u: number): ViewBox {
   const k = u * u * (3 - 2 * u);
   return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, w: a.w + (b.w - a.w) * k, h: a.h + (b.h - a.h) * k };

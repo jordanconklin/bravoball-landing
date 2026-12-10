@@ -6,7 +6,8 @@ import path from 'path';
 import { scrubProps } from './analytics';
 import { isLiveHost, PUZZLES_PER_DAY, TOTAL_DAYS } from './config';
 import { dayNumber, phaseFor, testDateString } from './dayclock';
-import { clearPagerCorner, frameView, pagerSize, ViewBox } from './pitchArt';
+import { CAPTION_STRIP, QUESTION_HUD, questionView, Rect, revealView, solve, stepPillSize, viewBoxFor } from './camera';
+import { ViewBox } from './pitchArt';
 import { ALL_MOMENTS, momentsForDay, watchUrl } from './moments';
 import { PathScreen } from './PathScreen';
 import { getSignupId, loadProgress, markDayComplete, recordAnswer, recordDayVisit, streak } from './progress';
@@ -131,42 +132,83 @@ describe('story engine (port of the app)', () => {
   });
 });
 
-describe('reveal framing (the app\'s camera.pagerClear)', () => {
-  const WIDTH = 340;
-  const dotUnderPager = (v: ViewBox, pts: [number, number][], steps: number) => {
-    const scale = WIDTH / v.w;
-    const r = Math.max(5, 1.55 * Math.sqrt(scale * 4)) / scale;
-    const pager = pagerSize(steps);
-    const x1 = v.x + v.w - 8 / scale;
-    const y1 = v.y + v.h - 8 / scale;
-    return pts.some(([x, y]) => {
-      const X = y;
-      const Y = 105 - x;
-      return X > x1 - pager.w / scale - r && X < x1 + r && Y > y1 - pager.h / scale - r && Y < y1 + r;
-    });
+describe('camera (port of the app: caption clear, edge fit, pager clear)', () => {
+  // The pitch card's drawing box (the page's 18 px side padding off): a
+  // small phone (iPhone SE, 375 px), the smallest phone (320 px) and the
+  // 480 px desktop column. 4:3, as the card.
+  const SIZES = [
+    { name: 'small phone (375 px)', w: 339, h: 254 },
+    { name: 'smallest phone (320 px)', w: 284, h: 213 },
+    { name: 'desktop', w: 444, h: 333 },
+  ];
+  const onScreen = (v: ViewBox, w: number, p: [number, number]) => {
+    const scale = w / v.w;
+    return { x: (p[1] - v.x) * scale, y: (105 - p[0] - v.y) * scale, r: Math.max(5, 1.55 * Math.sqrt(scale * 4)), scale };
+  };
+  // As the app's story_layout_test: the dot's nearest point to the rect is
+  // at least a dot's radius away.
+  const under = (v: ViewBox, w: number, p: [number, number], rect: Rect) => {
+    const s = onScreen(v, w, p);
+    const cx = Math.min(Math.max(s.x, rect.left), rect.right);
+    const cy = Math.min(Math.max(s.y, rect.top), rect.bottom);
+    return Math.hypot(cx - s.x, cy - s.y) < s.r;
+  };
+  // The app's "half cut off by the edge": the centre within a radius of an edge.
+  const halfCut = (v: ViewBox, w: number, h: number, p: [number, number]) => {
+    const { x, y, r } = onScreen(v, w, p);
+    const cut = (c: number, max: number) => (c > -r + 0.5 && c < r - 0.5) || (c > max - r + 0.5 && c < max + r - 0.5);
+    return (cut(x, w) && y > -r && y < h + r) || (cut(y, h) && x > -r && x < w + r);
   };
 
-  test('the first ten opt out; every new moment keeps its dots out from under the step pager', () => {
-    const first = ALL_MOMENTS.slice(0, 10);
-    expect(first.every((s) => s.camera.pagerClear === false)).toBe(true);
-    for (const s of ALL_MOMENTS.slice(10)) {
-      const m = new StoryModel(s);
-      expect(m.revealPagerClear).toBe(true);
-      const n = m.revealKeys()?.length ?? 1;
-      for (let i = 0; i < n; i++) {
-        const base = frameView(m.revealFramingAt(i), { aspect: 4 / 3, authored: m.authoredCamera, topFrac: 0.12 });
-        const pts = m.revealClearPoints(i);
-        const v = clearPagerCorner(base, pts, { widthPx: WIDTH, pager: pagerSize(m.revealSteps.length) });
-        expect(dotUnderPager(v, pts, m.revealSteps.length)).toBe(false);
-        // It only ever steps back, never closer.
-        expect(v.w).toBeGreaterThanOrEqual(base.w - 1e-9);
+  test.each(SIZES)('all 31 moments, $name: no dot under the HUD, the caption or the pager, none cut off', ({ w, h }) => {
+    expect(ALL_MOMENTS).toHaveLength(31);
+    const problems: string[] = [];
+    ALL_MOMENTS.forEach((story, n) => {
+      const m = new StoryModel(story);
+      const players = story.players.map((p) => p.id);
+      // The question: clear of the replay button and pause tag (or the
+      // caption strip), and whole.
+      const qv = viewBoxFor(w, h, questionView(m));
+      const hud = m.hasStepText(false) ? CAPTION_STRIP : QUESTION_HUD;
+      for (const id of players) {
+        const at = m.playerAt(id, 0);
+        if (under(qv, w, at, hud)) problems.push(`${story.id} question: ${id} under the HUD`);
+        if (halfCut(qv, w, h, at)) problems.push(`${story.id} question: ${id} cut off`);
       }
-    }
+      // The reveal: through each camera key's part, clear of the caption
+      // strip (with captions) and the pager (new moments).
+      const keys = m.revealKeys()?.length ?? 1;
+      const pager = stepPillSize(m.revealSteps.length);
+      const corner: Rect = { left: w - pager.w - 6, top: h - pager.h - 6, right: w - 6, bottom: h - 6 };
+      const views = Array.from({ length: keys }, (_, i) => viewBoxFor(w, h, revealView(m, i)));
+      views.forEach((rv, i) => {
+        for (const at of m.revealClearPoints(i)) {
+          if (m.hasStepText(true) && under(rv, w, at, CAPTION_STRIP)) problems.push(`${story.id} reveal ${i}: a dot under the caption`);
+          if (m.revealPagerClear && under(rv, w, at, corner)) problems.push(`${story.id} reveal ${i}: a dot under the pager`);
+        }
+      });
+      // Whole where the reveal starts and where it rests.
+      for (const id of players) {
+        if (halfCut(views[0], w, h, m.playerAt(id, 0))) problems.push(`${story.id} reveal start: ${id} cut off`);
+        if (halfCut(views[keys - 1], w, h, m.playerAt(id, story.reveal.end))) problems.push(`${story.id} reveal end: ${id} cut off`);
+      }
+      // The app's first ten opt out of the pager rule; every new one is in.
+      expect(m.revealPagerClear).toBe(n >= 10);
+    });
+    expect(Array.from(new Set(problems))).toEqual([]);
   });
 
-  test('a view with nothing under the pager is left as it is', () => {
-    const v = { x: 0, y: 0, w: 40, h: 30 };
-    expect(clearPagerCorner(v, [[100, 5]], { widthPx: WIDTH, pager: pagerSize(3) })).toBe(v);
+  test('the drawing box maps back to the app geometry (pixels and metres agree)', () => {
+    const m = new StoryModel(ALL_MOMENTS[0]);
+    const g = solve(339, 254, questionView(m));
+    const v = g.viewBox();
+    for (const p of ALL_MOMENTS[0].players) {
+      const at = m.playerAt(p.id, 0);
+      const [x, y] = g.toScreen(at);
+      const s = onScreen(v, 339, at);
+      expect(Math.abs(s.x - x)).toBeLessThan(1e-6);
+      expect(Math.abs(s.y - y)).toBeLessThan(1e-6);
+    }
   });
 });
 

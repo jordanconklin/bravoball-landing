@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import styled from '@emotion/styled';
 import { motion } from 'framer-motion';
-import { frameView, PITCH } from './pitchArt';
+import { questionView, viewBoxFor } from './camera';
+import { PITCH } from './pitchArt';
 import { ALL_MOMENTS, POSITIONS, SOURCE_NOTE } from './moments';
 import { StoryModel } from './story';
 import { StoryPitch } from './StoryPitch';
@@ -24,7 +25,9 @@ export function SignupScreen({ onSubmit }: Props) {
   // A still of the first moment's frozen frame: just the dots, no options.
   const teaser = useMemo(() => {
     const model = new StoryModel(ALL_MOMENTS[0]);
-    return { model, view: frameView(model.questionFraming(), { aspect: 2 / 3, authored: model.authoredCamera }) };
+    // The app's camera in a 2:3 box, with no buttons on it to keep clear of.
+    const cam = { ...questionView(model), clear: [], corner: { w: 0, h: 0 } };
+    return { model, view: viewBoxFor(220, 330, cam) };
   }, []);
 
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());

@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styled from '@emotion/styled';
 import { motion } from 'framer-motion';
 import { watchUrl } from './moments';
-import { clearPagerCorner, frameView, lerpView, pagerSize, PITCH, ViewBox } from './pitchArt';
+import { storyViewBox } from './camera';
+import { lerpView, PITCH, ViewBox } from './pitchArt';
 import { AnswerRecord, DayProgress, FairVote } from './progress';
 import { BEAT_FADE_IN, Shade, Story, StoryModel } from './story';
 import { StoryPitch } from './StoryPitch';
@@ -11,7 +12,6 @@ import { C, ChunkyButton, IconButton, ProgressFill, ProgressTrack } from './ui';
 const LETTERS = 'ABCD';
 /** Card width / height. */
 const ASPECT = 4 / 3;
-const TOP_FRAC = 0.12; // room for the replay button and step caption
 const OPTIONS_DRAW = 0.45;
 const RUN_UP = 0.45; // still frame before the run-in moves, as in the app
 const REVEAL_LEAD = 0.35; // the camera glides to the reveal before it plays
@@ -137,15 +137,23 @@ function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, vote, on
   const answered = useRef(!!saved);
   const pendingReveal = useRef(false);
   const glide = useRef<{ from: number; to: number; start: number } | null>(null);
-  const [width, setWidth] = useState(340);
+  // The drawing's box in pixels (the card inside its bottom edge): the
+  // camera lays the pitch out in pixels, like the app.
+  const [box, setBox] = useState({ w: 340, h: 255 });
+  const width = box.w;
   const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = cardRef.current;
     if (!el) return;
-    setWidth(el.clientWidth || 340);
+    const measure = () => {
+      const w = el.clientWidth || 340;
+      const h = el.clientHeight || Math.round(w / ASPECT);
+      setBox((b) => (b.w === w && b.h === h ? b : { w, h }));
+    };
+    measure();
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth || 340));
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -205,21 +213,14 @@ function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, vote, on
   if (optionsIn >= 1 && optionsShownAt.current == null) optionsShownAt.current = performance.now();
 
   // Camera.
-  const questionView = useMemo(
-    () => frameView(model.questionFraming(), { aspect: ASPECT, authored: model.authoredCamera, topFrac: TOP_FRAC }),
-    [model]
-  );
+  // The app's camera (camera.ts): dots kept out from under the replay
+  // button, the step caption and (new moments) the step pager, and never
+  // half cut off by an edge.
+  const questionView = useMemo(() => storyViewBox(model, 'q', box.w, box.h), [model, box]);
   const revealViews = useMemo(() => {
     const n = model.revealKeys()?.length ?? 1;
-    return Array.from({ length: n }, (_, i) => {
-      const v = frameView(model.revealFramingAt(i), { aspect: ASPECT, authored: model.authoredCamera, topFrac: TOP_FRAC });
-      // As the app: keep every dot out from under the step pager (new
-      // moments; the first ten opt out with camera.pagerClear: false).
-      return model.revealPagerClear
-        ? clearPagerCorner(v, model.revealClearPoints(i), { widthPx: width, pager: pagerSize(model.revealSteps.length) })
-        : v;
-    });
-  }, [model, width]);
+    return Array.from({ length: n }, (_, i) => storyViewBox(model, i, box.w, box.h));
+  }, [model, box]);
   let view: ViewBox = questionView;
   if (revealing) {
     const key = model.revealKeyAt(t);
@@ -534,11 +535,12 @@ const PitchCard = styled.div`
   background: ${PITCH.grassDark};
 `;
 
+// Placed as the app's (the camera keeps dots out from under the top 42 px).
 const Hud = styled.div`
   position: absolute;
-  top: 8px;
-  left: 8px;
-  right: 8px;
+  top: 6px;
+  left: 6px;
+  right: 6px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -577,19 +579,20 @@ const Glass = styled.div`
   text-overflow: ellipsis;
 `;
 
+// The app's step pager: 32 px buttons, 14 px a dot, 6 px in from the corner
+// (camera.ts stepPillSize).
 const StepPill = styled.div`
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  right: 6px;
+  bottom: 6px;
   display: flex;
   align-items: center;
-  gap: 2px;
   padding: 0 4px;
   height: 32px;
   border-radius: 16px;
   background: rgba(18, 52, 20, 0.85);
   button {
-    width: 30px;
+    width: 32px;
     height: 32px;
     border: none;
     background: none;

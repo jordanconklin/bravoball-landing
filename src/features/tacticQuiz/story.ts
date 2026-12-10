@@ -603,6 +603,16 @@ export class StoryModel {
     return this.story.camera.pagerClear !== false && this.revealSteps.length > 1;
   }
 
+  /** Whether the run-in (false) or reveal (true) has authored steps, which carry captions. */
+  hasStepText(revealing: boolean): boolean {
+    return ((revealing ? this.story.reveal.steps : this.story.runIn.steps) ?? []).length > 0;
+  }
+
+  /** Where player [id]'s reveal track has its keys. */
+  revealTrackKeys(id: string): P[] {
+    return this.revealTracks.get(id)?.keys.map((k) => k.p) ?? [];
+  }
+
   /** Every player, at 13 times through reveal camera key [i]'s part of the reveal. */
   revealClearPoints(i: number): P[] {
     const keys = this.revealKeys();
