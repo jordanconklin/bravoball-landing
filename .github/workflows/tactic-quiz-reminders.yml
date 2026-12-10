@@ -1,0 +1,46 @@
+name: Tactic quiz reminders
+
+# Calls the tactics quiz reminder endpoint every hour. Vercel's Hobby plan only
+# runs its own crons once a day (vercel.json keeps a daily one as a backup).
+# The endpoint emails each person whose next quiz day has opened; it stays a
+# dry run unless TACTIC_QUIZ_EMAIL_ENABLED=true in Vercel. Calling it again is
+# safe: each person gets each day's email at most once.
+# Scheduled runs only start once this file is on the default branch.
+
+on:
+  schedule:
+    - cron: '7 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tactic-quiz-reminders
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Call the reminders endpoint
+        env:
+          # Must match CRON_SECRET in Vercel Production. Never printed.
+          CRON_SECRET: ${{ secrets.TACTIC_QUIZ_CRON_SECRET }}
+          URL: https://www.bravoball.app/api/tactic-quiz/reminders
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET}" ]; then
+            echo "::error::The TACTIC_QUIZ_CRON_SECRET repository secret is not set."
+            exit 1
+          fi
+          status=$(curl -sS --max-time 290 -o response.json -w '%{http_code}' \
+            -H "Authorization: Bearer ${CRON_SECRET}" "${URL}")
+          echo "HTTP ${status}"
+          # The reply is counts by day (addresses are never in it).
+          cat response.json
+          echo
+          if [ "${status}" -lt 200 ] || [ "${status}" -ge 300 ]; then
+            echo "::error::The reminders endpoint answered HTTP ${status}."
+            exit 1
+          fi

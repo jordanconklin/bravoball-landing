@@ -1,0 +1,87 @@
+import React from 'react';
+import { P } from './story';
+
+export const PITCH_LENGTH = 105;
+export const PITCH_WIDTH = 68;
+
+// Same palette as the app's PitchColors (our own colours, not either team's kit).
+export const PITCH = {
+  grassLight: '#3E8E41',
+  grassDark: '#367D39',
+  line: 'rgba(255,255,255,0.8)',
+  attack: '#F9CC53',
+  attackKeeper: '#FA8211',
+  defend: '#E5484D',
+  defendKeeper: '#8E4EC6',
+  outline: '#1B1B1F',
+  best: '#7CFF6B',
+  wrong: '#FF6B6B',
+  okay: '#FFDC4D',
+  option: 'rgba(255,255,255,0.9)',
+};
+
+/** Pitch metres to drawing units: the attacked goal (x = 105) is the top. */
+export const sx = (p: P) => p[1];
+export const sy = (p: P) => PITCH_LENGTH - p[0];
+
+export interface ViewBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Frames points with grass round them, like the app's PitchView.framing: a
+ * story's own camera may zoom to 12 m; the automatic framing keeps 35 m across
+ * and 53 m along. `topFrac` of the height is left free at the top for the HUD.
+ */
+export function lerpView(a: ViewBox, b: ViewBox, u: number): ViewBox {
+  const k = u * u * (3 - 2 * u);
+  return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, w: a.w + (b.w - a.w) * k, h: a.h + (b.h - a.h) * k };
+}
+
+export function PitchMarkings({ stroke }: { stroke: number }) {
+  const line = { fill: 'none', stroke: PITCH.line, strokeWidth: stroke };
+  const box = (x0: number, y0: number, x1: number, y1: number, key: string) => (
+    <rect
+      key={key}
+      x={Math.min(y0, y1)}
+      y={PITCH_LENGTH - Math.max(x0, x1)}
+      width={Math.abs(y1 - y0)}
+      height={Math.abs(x1 - x0)}
+      {...line}
+    />
+  );
+  const stripes = [];
+  const h = PITCH_LENGTH / 12;
+  for (let i = -4; i < 16; i += 2) {
+    stripes.push(<rect key={`s${i}`} x={-60} y={i * h} width={PITCH_WIDTH + 120} height={h} fill={PITCH.grassLight} />);
+  }
+  return (
+    <g>
+      <rect x={-60} y={-60} width={PITCH_WIDTH + 120} height={PITCH_LENGTH + 120} fill={PITCH.grassDark} />
+      {stripes}
+      <rect x={0} y={0} width={PITCH_WIDTH} height={PITCH_LENGTH} {...line} />
+      <line x1={0} y1={PITCH_LENGTH / 2} x2={PITCH_WIDTH} y2={PITCH_LENGTH / 2} {...line} />
+      <circle cx={34} cy={PITCH_LENGTH / 2} r={9.15} {...line} />
+      <circle cx={34} cy={PITCH_LENGTH / 2} r={0.45} fill={PITCH.line} />
+      {[0, PITCH_LENGTH].map((end) => {
+        const dir = end === 0 ? 1 : -1;
+        const spotY = PITCH_LENGTH - (end + dir * 11);
+        const arcY = PITCH_LENGTH - (end + dir * 16.5);
+        const dx = Math.sqrt(9.15 * 9.15 - 5.5 * 5.5);
+        const sweep = end === 0 ? 1 : 0;
+        return (
+          <g key={end}>
+            {box(end, 13.84, end + dir * 16.5, 54.16, `pb${end}`)}
+            {box(end, 24.84, end + dir * 5.5, 43.16, `sb${end}`)}
+            {box(end, 30.34, end - dir * 2, 37.66, `g${end}`)}
+            <circle cx={34} cy={spotY} r={0.45} fill={PITCH.line} />
+            <path d={`M ${34 - dx} ${arcY} A 9.15 9.15 0 0 ${sweep} ${34 + dx} ${arcY}`} {...line} />
+          </g>
+        );
+      })}
+    </g>
+  );
+}
