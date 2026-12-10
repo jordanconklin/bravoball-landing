@@ -35,7 +35,7 @@ const previewAllowed = () =>
   process.env.NODE_ENV !== 'production' || process.env.REACT_APP_TACTIC_QUIZ_PREVIEW === 'true';
 
 /**
- * Reads the link's row id (?u=) and UTM tags, stores them, then takes them
+ * Reads the link's UTM tags, stores them, then takes them (and any old ?u=)
  * off the address bar so a copied link never carries them.
  */
 let taken: { previewDay: number | null; visitUtm: Utm } | null = null;
@@ -56,10 +56,8 @@ function takeUrlParams(): { previewDay: number | null; visitUtm: Utm } {
     url.searchParams.delete(k);
   }
   storeUtmIfFirst(utm);
-  // A forwarded email link must not take over someone else's identity: the
-  // first signup id this browser knew wins.
-  const u = url.searchParams.get('u');
-  if (u && !getSignupId()) setSignupId(u);
+  // Old links may carry a row id (?u=). It is ignored: a forwarded link must
+  // not tie a new browser to the sender's signup. Only signing up here does.
   url.searchParams.delete('u');
   let previewDay: number | null = null;
   if (previewAllowed()) {

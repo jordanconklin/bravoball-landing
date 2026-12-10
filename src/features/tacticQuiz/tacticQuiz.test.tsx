@@ -7,7 +7,7 @@ import { isLiveHost, PUZZLES_PER_DAY, TOTAL_DAYS } from './config';
 import { dayNumber, phaseFor, testDateString } from './dayclock';
 import { ALL_MOMENTS, momentsForDay, watchUrl } from './moments';
 import { PathScreen } from './PathScreen';
-import { loadProgress, markDayComplete, recordAnswer, recordDayVisit, streak } from './progress';
+import { getSignupId, loadProgress, markDayComplete, recordAnswer, recordDayVisit, streak } from './progress';
 import { shareText } from './share';
 import { SignupScreen } from './SignupScreen';
 import { StoryClock, StoryModel, Track } from './story';
@@ -276,11 +276,19 @@ describe('whole page', () => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const TacticQuizPage = require('./TacticQuizPage').default;
 
-  test('shows only the join form before the start date', async () => {
+  test('shows only the join form before the start date; a forwarded link does not sign this browser in', async () => {
+    // An old-style email link with the sender's row id, opened by someone else.
+    window.history.replaceState(
+      null,
+      '',
+      '/tactic-2d-quiz?u=11111111-1111-4111-8111-111111111111&utm_source=email&utm_content=day1'
+    );
     api.fetchStartDate.mockResolvedValue(null);
     render(<TacticQuizPage />);
     expect(await screen.findByText('Can you read the game?')).toBeInTheDocument();
     expect(screen.queryByTestId('path')).not.toBeInTheDocument();
+    expect(getSignupId()).toBeNull();
+    expect(window.location.search).toBe('');
   });
 
   test('day 1 counts as finished on its last answer; then Bravo hops and day 2 is tomorrow', async () => {

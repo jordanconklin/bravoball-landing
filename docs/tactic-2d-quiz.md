@@ -14,7 +14,7 @@ Page: `/tactic-2d-quiz`. Goal: see whether people come back for a daily 2D tacti
 
 **One clock.** The page and the email both use the date in `America/New_York` (setting `REACT_APP_TACTIC_QUIZ_TZ`), so a day starts at the same moment for everyone, wherever they are.
 
-Progress lives in the visitor's browser (localStorage). The email link carries the signup's row id (`?u=`), so a phone opening the email is tied to the same person in PostHog. A browser keeps the first id it saw, so a forwarded email doesn't merge two people. The page removes `u` and UTM tags from the address bar straight away, so a copied link never carries them.
+Progress lives in the visitor's browser (localStorage). The email's play link carries UTM tags (`utm_content=day2` and so on) but no signup id, so a forwarded email never ties someone else's browser to the sender. A browser counts as signed up only after signing up in it; on another device the page says "Come back tomorrow" instead of "We'll email you". The page removes UTM tags (and any old `u`) from the address bar straight away, so a copied link never carries them.
 
 ## Key moments
 
@@ -101,14 +101,16 @@ Until `TACTIC_QUIZ_EMAIL_ENABLED` is exactly `true`, every cron run is a dry run
    ```
    It says `not-started` until the start date is set, `outside-test` before day 1, and `no-moments` for a day whose moments haven't passed review yet.
 2. If the count and subject look right, set `TACTIC_QUIZ_EMAIL_ENABLED=true` in Vercel Production and redeploy. That is the approval: the next cron (13:00 UTC) sends that day's email. To send right away, call the same URL without `?dry_run=1`.
-3. Each person gets each day's email at most once: their row in `tactic_quiz_email_sends` is claimed just before sending (a failed send frees it for the next run), and Resend gets an idempotency key too. Retries and overlapping runs can't double-send.
+3. Each person gets each day's email at most once. Their row in `tactic_quiz_email_sends` is claimed just before sending, and is only freed when Resend clearly refused the request (nothing went out), so the next run tries them again. If Resend gives no clear answer (a timeout, a dropped connection, a 5xx), the row stays as `unknown` and that person is not retried that day: a missed email rather than a double one. Retries and overlapping runs can't double-send.
+   - Emails go out in batches of 100. An address that can't work is skipped before sending (`failed`). If Resend still refuses a batch over one message, that batch is sent one at a time, each with its own idempotency key (person + day), so one bad address only skips that person.
+   - Each row's `status` is `sent`, `failed`, `unknown` or `claimed` (being sent). The logs show addresses redacted. To see the day: `select status, count(*) from tactic_quiz_email_sends where day = 1 group by status;`
 4. To stop all emails, remove `TACTIC_QUIZ_EMAIL_ENABLED` and redeploy.
 
 Every email has a "Stop these emails" link and a one-click `List-Unsubscribe` header (`/api/tactic-quiz/unsubscribe`). The link opens a page with a button, so email scanners can't unsubscribe anyone.
 
 ## Analytics
 
-Project: PostHog **Web Quiz**, live host only. Events carry PostHog's anonymous id and, after signup or opening an email link, the signup's Supabase row id (`signup_id`, also the identified person id). No email, no name. Every event has `quiz = 'tactic-2d-quiz'`, first-touch UTM tags as `first_utm_*`, and the visit's own UTM tags as `utm_*` (e.g. `utm_content = day2` from the day 2 email).
+Project: PostHog **Web Quiz**, live host only. Events carry PostHog's anonymous id and, after signing up in that browser, the signup's Supabase row id (`signup_id`, also the identified person id). No email, no name. Every event has `quiz = 'tactic-2d-quiz'`, first-touch UTM tags as `first_utm_*`, and the visit's own UTM tags as `utm_*` (e.g. `utm_content = day2` from the day 2 email).
 
 | Event | When | Properties |
 |---|---|---|
