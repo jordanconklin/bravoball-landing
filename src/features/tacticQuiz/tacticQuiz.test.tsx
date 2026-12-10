@@ -45,13 +45,15 @@ describe('key moments data', () => {
     }
   });
 
-  test('days take 5 moments each, in order; days without enough are empty (coming soon)', () => {
+  test('days take 5 moments each, in order; a day without all 5 is empty (coming soon)', () => {
     expect(TOTAL_DAYS).toBe(7);
     expect(PUZZLES_PER_DAY).toBe(5);
     const n = ALL_MOMENTS.length;
     for (let d = 1; d <= TOTAL_DAYS; d++) {
-      expect(momentsForDay(d)).toHaveLength(Math.max(0, Math.min(PUZZLES_PER_DAY, n - (d - 1) * PUZZLES_PER_DAY)));
+      expect(momentsForDay(d)).toHaveLength(d * PUZZLES_PER_DAY <= n ? PUZZLES_PER_DAY : 0);
     }
+    // 22 moments: day 5 would have 2, so it stays coming soon.
+    expect(momentsForDay(5, ALL_MOMENTS.slice(0, 22).concat(ALL_MOMENTS.slice(0, 0)))).toEqual([]);
     expect(momentsForDay(1)[0]).toBe(ALL_MOMENTS[0]);
     expect(momentsForDay(2)[0]).toBe(ALL_MOMENTS[5]);
     expect(momentsForDay(0)).toEqual([]);
@@ -154,6 +156,23 @@ describe('progress and analytics', () => {
     markDayComplete(2);
     expect(streak(loadProgress(), 2)).toBe(2);
     expect(streak(loadProgress(), 4)).toBe(0);
+  });
+
+  test('with storage blocked, answers still add up for the visit', () => {
+    const real = Object.getOwnPropertyDescriptor(window, 'localStorage')!;
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new Error('blocked');
+      },
+    });
+    try {
+      recordAnswer(3, 'a', { optionId: 'a', correct: true, ms: 1 });
+      recordAnswer(3, 'b', { optionId: 'b', correct: false, ms: 1 });
+      expect(Object.keys(loadProgress()['3'].answers)).toEqual(['a', 'b']);
+    } finally {
+      Object.defineProperty(window, 'localStorage', real);
+    }
   });
 
   test('a visit on a later day is a return visit', () => {

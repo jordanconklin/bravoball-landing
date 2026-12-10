@@ -29,9 +29,18 @@ function storage(): Storage | null {
   }
 }
 
+// When the browser blocks storage, progress lives here for the visit.
+const memory = new Map<string, string>();
+
 function readJson<T>(key: string, fallback: T): T {
+  let raw: string | null | undefined;
   try {
-    const raw = storage()?.getItem(key);
+    const s = storage();
+    raw = s ? s.getItem(key) : memory.get(key);
+  } catch {
+    raw = memory.get(key);
+  }
+  try {
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
@@ -39,10 +48,28 @@ function readJson<T>(key: string, fallback: T): T {
 }
 
 function writeJson(key: string, value: unknown) {
+  const raw = JSON.stringify(value);
   try {
-    storage()?.setItem(key, JSON.stringify(value));
+    const s = storage();
+    if (s) {
+      s.setItem(key, raw);
+      return;
+    }
   } catch {
-    // Private mode or full storage: progress just won't survive a reload.
+    // Blocked or full storage: keep it for this visit only.
+  }
+  memory.set(key, raw);
+}
+
+/** Starts this browser over (local and preview builds): only this test's keys. */
+export function clearTestStorage() {
+  memory.clear();
+  try {
+    const s = storage();
+    if (!s) return;
+    for (const k of Object.keys(s)) if (k.startsWith('tq_')) s.removeItem(k);
+  } catch {
+    // Nothing to clear.
   }
 }
 
@@ -102,12 +129,12 @@ export function streak(progress: Progress, today: number): number {
 }
 
 export function getSignupId(): string | null {
-  const id = storage()?.getItem(SIGNUP_KEY) ?? null;
+  const id = readJson<string | null>(SIGNUP_KEY, null);
   return id && /^[0-9a-f-]{36}$/i.test(id) ? id : null;
 }
 
 export function setSignupId(id: string) {
-  if (/^[0-9a-f-]{36}$/i.test(id)) storage()?.setItem(SIGNUP_KEY, id);
+  if (/^[0-9a-f-]{36}$/i.test(id)) writeJson(SIGNUP_KEY, id);
 }
 
 /**

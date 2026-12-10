@@ -44,6 +44,11 @@ security definer
 set search_path = public
 as $$
 begin
+  -- The server's clock, never the caller's (a script can't back-date rows
+  -- past the limit), and one signup checked at a time.
+  new.created_at := timezone('utc', now());
+  new.unsubscribed_at := null;
+  perform pg_advisory_xact_lock(hashtext('tactic_quiz_signups'));
   if (select count(*) from public.tactic_quiz_signups
       where created_at > timezone('utc', now()) - interval '10 minutes') >= 120 then
     raise exception 'too many signups right now, try again later' using errcode = 'P0001';
@@ -83,11 +88,12 @@ for select
 to anon
 using (true);
 
--- One row per reminder actually sent, so a retried cron never emails twice.
+-- One row per reminder, claimed just before sending, so a retried or
+-- overlapping cron never emails anyone twice.
 -- No policies: only the server (service role) reads or writes it.
 create table if not exists public.tactic_quiz_email_sends (
   signup_id uuid not null references public.tactic_quiz_signups (id) on delete cascade,
-  day integer not null check (day between 1 and 7),
+  day integer not null check (day between 1 and 14),
   resend_id text,
   sent_at timestamptz not null default timezone('utc', now()),
   primary key (signup_id, day)

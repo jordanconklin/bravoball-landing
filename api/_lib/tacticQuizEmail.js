@@ -115,7 +115,9 @@ function buildEmail({ day, signupId, siteUrl, totalDays = 7 }) {
 
 /**
  * Runs one cron tick.
- * store: { getStartDate(), listRecipients(day) -> [{id, email}], recordSends(day, [{signupId, resendId}]) }
+ * store: { getStartDate(), listRecipients(day) -> [{id, email}],
+ *          claimSends(day, ids) -> ids newly claimed, releaseSends(day, ids),
+ *          recordSends(day, [{signupId, resendId}]) }
  * sendBatch: async (emails, idempotencyKey) -> [{ id }] (only called when sending is enabled)
  */
 async function runDailyEmail({
@@ -138,8 +140,8 @@ async function runDailyEmail({
     log(`[tactic-quiz email] day ${day} is outside the test (1 to ${totalDays}); nothing to do`);
     return { status: 'outside-test', day };
   }
-  // A day whose key moments haven't passed review yet gets no email.
-  if (momentCount != null && momentCount < (day - 1) * perDay + 1) {
+  // A day without its full set of key moments ("coming soon") gets no email.
+  if (momentCount != null && momentCount < day * perDay) {
     log(`[tactic-quiz email] day ${day} has no key moments yet (${momentCount} in the data); nothing sent`);
     return { status: 'no-moments', day };
   }
@@ -165,7 +167,11 @@ async function runDailyEmail({
 
   let sent = 0;
   for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
-    const chunk = recipients.slice(i, i + BATCH_SIZE);
+    // Claim each (person, day) before sending: a row already there means
+    // someone was emailed (or is being emailed) and is skipped. At most once.
+    const claimed = new Set(await store.claimSends(day, recipients.slice(i, i + BATCH_SIZE).map((r) => r.id)));
+    const chunk = recipients.slice(i, i + BATCH_SIZE).filter((r) => claimed.has(r.id));
+    if (!chunk.length) continue;
     const payload = chunk.map((r) => {
       const email = buildEmail({ day, signupId: r.id, siteUrl, totalDays });
       return {
@@ -187,11 +193,23 @@ async function runDailyEmail({
       .update(chunk.map((r) => r.id).join(','))
       .digest('hex')
       .slice(0, 40)}`;
-    const results = await sendBatch(payload, idempotencyKey);
-    await store.recordSends(
-      day,
-      chunk.map((r, j) => ({ signupId: r.id, resendId: (results && results[j] && results[j].id) || null }))
-    );
+    let results;
+    try {
+      results = await sendBatch(payload, idempotencyKey);
+    } catch (err) {
+      // Not sent: free the claims so the next run tries these people again.
+      await store.releaseSends(day, chunk.map((r) => r.id));
+      throw err;
+    }
+    try {
+      await store.recordSends(
+        day,
+        chunk.map((r, j) => ({ signupId: r.id, resendId: (results && results[j] && results[j].id) || null }))
+      );
+    } catch (err) {
+      // Sent and claimed; only the Resend ids are missing.
+      log(`[tactic-quiz email] day ${day}: sent, but could not save the Resend ids: ${err.message}`);
+    }
     sent += chunk.length;
     log(`[tactic-quiz email] day ${day}: sent ${chunk.length} email(s) (${sent}/${recipients.length})`);
   }
@@ -225,11 +243,27 @@ function supabaseStore(sb) {
       const done = new Set(sends.map((s) => s.signup_id));
       return signups.filter((s) => !done.has(s.id));
     },
-    async recordSends(day, rows) {
-      const { error } = await sb
+    async claimSends(day, ids) {
+      const { data, error } = await sb
         .from('tactic_quiz_email_sends')
-        .upsert(rows.map((r) => ({ signup_id: r.signupId, day, resend_id: r.resendId })), { onConflict: 'signup_id,day' });
-      if (error) throw new Error(`send log write failed: ${error.message}`);
+        .upsert(
+          ids.map((id) => ({ signup_id: id, day })),
+          { onConflict: 'signup_id,day', ignoreDuplicates: true }
+        )
+        .select('signup_id');
+      if (error) throw new Error(`send claim failed: ${error.message}`);
+      return (data || []).map((r) => r.signup_id);
+    },
+    async releaseSends(day, ids) {
+      const { error } = await sb.from('tactic_quiz_email_sends').delete().eq('day', day).in('signup_id', ids).is('resend_id', null);
+      if (error) throw new Error(`send release failed: ${error.message}`);
+    },
+    async recordSends(day, rows) {
+      for (const r of rows) {
+        if (!r.resendId) continue;
+        const { error } = await sb.from('tactic_quiz_email_sends').update({ resend_id: r.resendId }).eq('day', day).eq('signup_id', r.signupId);
+        if (error) throw new Error(`send log write failed: ${error.message}`);
+      }
     },
   };
 }

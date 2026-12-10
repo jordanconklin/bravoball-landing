@@ -13,10 +13,14 @@ export const SOURCE_NOTE: string = data.source;
 
 export const ALL_MOMENTS: Story[] = data.stories;
 
-/** The day's key moments (fewer than PUZZLES_PER_DAY, or none, until enough have passed review). */
+/**
+ * The day's key moments: all PUZZLES_PER_DAY of them, or none ("coming soon")
+ * until enough have passed review to fill the day.
+ */
 export function momentsForDay(day: number, all: Story[] = ALL_MOMENTS): Story[] {
   if (day < 1 || day > TOTAL_DAYS) return [];
-  return all.slice((day - 1) * PUZZLES_PER_DAY, day * PUZZLES_PER_DAY);
+  const moments = all.slice((day - 1) * PUZZLES_PER_DAY, day * PUZZLES_PER_DAY);
+  return moments.length === PUZZLES_PER_DAY ? moments : [];
 }
 
 /** How many moments the whole test needs, and how many there are. */

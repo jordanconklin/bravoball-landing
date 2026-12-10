@@ -45,6 +45,7 @@ const { findBanned, sha } = require('./bannedNames');
 function passingFromStatus(md) {
   const pass = new Set();
   const out = new Set();
+  const failed = new Set();
   // Table rows: | kmNN | from | frozen | title | clip check | reviewers | state |
   for (const line of md.split('\n')) {
     const cells = line.split('|').map((c) => c.trim());
@@ -52,16 +53,28 @@ function passingFromStatus(md) {
     const [, id, , , , clip, reviewers, state] = cells;
     const clipOk = /^pass\b/i.test(clip);
     const reviewOk = /^pass\b/i.test(reviewers) || /passed both checks/i.test(state);
-    if (clipOk && reviewOk) pass.add(id);
+    if (/fail/i.test(clip) || /fail/i.test(reviewers) || /fail/i.test(state)) failed.add(id);
+    else if (clipOk && reviewOk) pass.add(id);
   }
-  // Review rounds written as prose: "round c3 put km32, km34 ... and km67 through
-  // the full gate: all ten match their clips, ...", and "kmNN was left out".
-  const flat = md.replace(/\s+/g, ' ');
-  for (const m of flat.matchAll(/put ((?:km\d+[ ,and]*)+) through the full gate: all [^.]*?match their clips/gi)) {
+  // Review rounds written as prose, one sentence: "round c3 put km32, km34 ...
+  // and km67 through the full gate: all ten match their clips, ... from five
+  // blind reviewers." Both checks must be named, nothing in it may say failed,
+  // and "kmNN was left out" (or a failing table row) always wins.
+  const prose = md
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('|'))
+    .join('\n');
+  const flat = prose.replace(/\s+/g, ' ');
+  const sentences = prose.split(/\n\s*\n/).flatMap((para) => para.replace(/\s+/g, ' ').split(/(?<=\.)\s/));
+  for (const sentence of sentences) {
+    const m = sentence.match(/put ((?:km\d+[ ,and]*)+) through the full gate: all [^.]*?match their clips/i);
+    if (!m || !/reviewers/i.test(sentence) || /fail/i.test(sentence)) continue;
     for (const id of m[1].match(/km\d+/g)) pass.add(id);
   }
   for (const m of flat.matchAll(/\b(km\d+) was left out/gi)) out.add(m[1]);
-  return [...pass].filter((id) => !out.has(id) && !DENY.has(id)).sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)));
+  return [...pass]
+    .filter((id) => !out.has(id) && !failed.has(id) && !DENY.has(id))
+    .sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)));
 }
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
@@ -145,6 +158,8 @@ function main() {
   const neutral = JSON.parse(fs.readFileSync(path.join(__dirname, 'neutral-copy.json'), 'utf8')).stories;
   const problems = [];
   const stories = [...app, ...candidates].map((s) => reword(webStory(s), neutral[s.id], problems));
+  for (const name of findBanned(sourceNote)) problems.push(`source note: a banned name ("${name}")`);
+  if (/[\u2013\u2014]/.test(sourceNote)) problems.push('source note: em or en dash');
   for (const s of stories) {
     for (const [p, v] of strings(s)) {
       for (const name of findBanned(v)) problems.push(`${s.id}: a banned name ("${name}") in ${p}: ${v}`);

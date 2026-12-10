@@ -10,17 +10,23 @@ function fakeStore({ start = '2026-12-14', recipients = [], sent = new Set() } =
   const recorded = [];
   return {
     recorded,
+    sent,
     async getStartDate() {
       return start;
     },
     async listRecipients(day) {
       return recipients.filter((r) => !sent.has(`${r.id}:${day}`));
     },
+    async claimSends(day, ids) {
+      const fresh = ids.filter((id) => !sent.has(`${id}:${day}`));
+      for (const id of fresh) sent.add(`${id}:${day}`);
+      return fresh;
+    },
+    async releaseSends(day, ids) {
+      for (const id of ids) sent.delete(`${id}:${day}`);
+    },
     async recordSends(day, rows) {
-      for (const r of rows) {
-        sent.add(`${r.signupId}:${day}`);
-        recorded.push({ day, ...r });
-      }
+      for (const r of rows) recorded.push({ day, ...r });
     },
   };
 }
@@ -60,6 +66,7 @@ test('default is a dry run: nothing sent, emails redacted in logs', async () => 
   assert.deepEqual(result, { status: 'dry-run', day: 2, count: 2 });
   assert.equal(calls, 0);
   assert.equal(store.recorded.length, 0);
+  assert.equal(store.sent.size, 0);
   const all = logs.join('\n');
   assert.ok(!all.includes('jordan.player@example.com'));
   assert.ok(!all.includes('sam@school.org'));
@@ -185,6 +192,9 @@ test('a day with no key moments yet sends nothing', async () => {
   // 20 moments at 5 a day cover days 1 to 4; day 5 has none.
   const day5 = await runDailyEmail({ env, now: new Date('2026-12-18T13:00:00Z'), store: fakeStore({ recipients: people }), sendBatch: send, log: () => {}, momentCount: 20 });
   assert.deepEqual(day5, { status: 'no-moments', day: 5 });
+  // 18 moments: day 4 is short of its 5, so it is "coming soon" too.
+  const day4 = await runDailyEmail({ env, now: new Date('2026-12-17T13:00:00Z'), store: fakeStore({ recipients: people }), sendBatch: send, log: () => {}, momentCount: 18 });
+  assert.deepEqual(day4, { status: 'no-moments', day: 4 });
 });
 
 test('the idempotency key is the same for the same people in any order', async () => {
@@ -204,4 +214,19 @@ test('the idempotency key is the same for the same people in any order', async (
   }
   assert.equal(keys.length, 2);
   assert.equal(keys[0], keys[1]);
+});
+
+test('a failed send frees its claims; someone already claimed is never emailed again', async () => {
+  const env = { ...baseEnv, TACTIC_QUIZ_EMAIL_ENABLED: 'true', RESEND_API_KEY: 'k', TACTIC_QUIZ_EMAIL_FROM: 'a@b.c' };
+  const store = fakeStore({ recipients: people });
+  await assert.rejects(
+    runDailyEmail({ env, now: new Date('2026-12-14T13:00:00Z'), store, sendBatch: async () => { throw new Error('Resend down'); }, log: () => {} }),
+    /Resend down/
+  );
+  assert.equal(store.sent.size, 0);
+  // Another run (e.g. a concurrent one) claimed ID1 first: only ID2 is sent.
+  store.sent.add(`${ID1}:1`);
+  const to = [];
+  await runDailyEmail({ env, now: new Date('2026-12-14T13:00:00Z'), store, sendBatch: async (emails) => { to.push(...emails.map((e) => e.to[0])); return []; }, log: () => {} });
+  assert.deepEqual(to, ['sam@school.org']);
 });

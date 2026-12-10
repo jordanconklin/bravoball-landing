@@ -17,11 +17,23 @@ const STATUS = `
 ## Update: review round c3
 
 With fades cleared, round c3 put km32, km34, km47 and km36 through the full gate: all four match their clips,
-pass the app's layout tests and get a median of 9. km47 was left out (a dot half cut off).
+pass the app's layout tests and get a median of 9 from five blind reviewers. km47 was left out (a dot half cut off).
 `;
 
 test('reads passing candidates from the table and from review-round notes', () => {
   assert.deepEqual(passingFromStatus(STATUS), ['km32', 'km34', 'km36', 'km80']);
+});
+
+test('a failing table row, or a note that mentions a failure, never passes', () => {
+  const md =
+    STATUS +
+    '\n| km90 | z9 | 1.0 | X | pass | failed: crowded dots | fixing |\n' +
+    '\nRound c5 put km90 and km91 through the full gate: all match their clips and five blind reviewers passed them.' +
+    ' Round c6 put km92 through the full gate: all match their clips; km92 failed the reviewers.';
+  const out = passingFromStatus(md);
+  assert.ok(out.includes('km91'));
+  assert.ok(!out.includes('km90'));
+  assert.ok(!out.includes('km92'));
 });
 
 test('ruled-out moments never pass, whatever the notes say', () => {

@@ -8,6 +8,7 @@ import { DayCompleteScreen } from './DayCompleteScreen';
 import { PathScreen } from './PathScreen';
 import {
   Utm,
+  clearTestStorage,
   dayProgress,
   getSignupId,
   getStoredUtm,
@@ -45,7 +46,7 @@ function takeUrlParams(): { previewDay: number | null; visitUtm: Utm } {
   const url = new URL(window.location.href);
   // Local and preview builds: ?reset=1 starts this browser over.
   if (previewAllowed() && url.searchParams.get('reset') === '1') {
-    window.localStorage.clear();
+    clearTestStorage();
     url.searchParams.delete('reset');
   }
   const utm: Utm = {};

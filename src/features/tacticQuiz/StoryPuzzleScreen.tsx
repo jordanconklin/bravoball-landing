@@ -13,6 +13,7 @@ const LETTERS = 'ABCD';
 const ASPECT = 4 / 3;
 const TOP_FRAC = 0.12; // room for the replay button and step caption
 const OPTIONS_DRAW = 0.45;
+const RUN_UP = 0.45; // still frame before the run-in moves, as in the app
 const REVEAL_LEAD = 0.35; // the camera glides to the reveal before it plays
 const KEY_GLIDE = 0.6;
 const STEP_GLIDE = 0.35;
@@ -111,17 +112,24 @@ interface PlayerProps {
 function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, onNext }: PlayerProps) {
   const model = useMemo(() => new StoryModel(story), [story]);
   const [chosenId, setChosenId] = useState<string | null>(saved?.optionId ?? null);
-  const revealing = chosenId != null;
+  // The reveal plays once the pick is in and the run-in has finished.
+  const [revealing, setRevealing] = useState(!!saved);
   const runInWall = model.runInClock.wallDuration;
   const revealWall = model.revealClock.wallDuration;
+  // Question wall time: a short run-up, the run-in, then the options drawing in.
+  const questionEnd = RUN_UP + runInWall + OPTIONS_DRAW;
   // A saved answer opens on the reveal's last frame.
   const [wall, setWall] = useState(saved ? revealWall : 0);
+  const wallRef = useRef(wall);
+  wallRef.current = wall;
   const [lead, setLead] = useState(1);
   const leadRef = useRef(1);
   const [playing, setPlaying] = useState(!saved);
+  const [stepTarget, setStepTarget] = useState<number | null>(null);
   const [pulse, setPulse] = useState(0);
-  const shownAt = useRef(performance.now());
+  const optionsShownAt = useRef<number | null>(null);
   const answered = useRef(!!saved);
+  const pendingReveal = useRef(false);
   const glide = useRef<{ from: number; to: number; start: number } | null>(null);
   const [width, setWidth] = useState(340);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -135,6 +143,17 @@ function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, onNext }
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  const startReveal = () => {
+    pendingReveal.current = false;
+    glide.current = null;
+    leadRef.current = 0;
+    setLead(0);
+    setStepTarget(null);
+    setRevealing(true);
+    setWall(0);
+    setPlaying(true);
+  };
 
   // One animation loop: plays the run-in or reveal, the lead glide, step glides and the pulse.
   useEffect(() => {
@@ -154,26 +173,30 @@ function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, onNext }
         setWall(g.from + (g.to - g.from) * (k * k * (3 - 2 * k)));
         if (k >= 1) glide.current = null;
       } else if (playing) {
-        setWall((w) => {
-          const end = revealing ? revealWall : runInWall + OPTIONS_DRAW;
-          const next = w + dt;
-          if (next >= end) {
-            setPlaying(false);
-            return end;
-          }
-          return next;
-        });
+        const end = revealing ? revealWall : questionEnd;
+        const next = wallRef.current + dt;
+        if (next >= end) {
+          setWall(end);
+          setPlaying(false);
+          // A pick made while the run-in was still playing waits for it.
+          if (!revealing && pendingReveal.current) startReveal();
+        } else {
+          setWall(next);
+        }
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, revealing, revealWall, runInWall]);
+    // startReveal only sets state and refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, revealing, revealWall, questionEnd]);
 
-  const revealPlayingWall = wall;
   const clock = revealing ? model.revealClock : model.runInClock;
-  const t = clock.storyAt(Math.max(0, revealPlayingWall));
-  const optionsIn = revealing ? 0 : Math.max(0, Math.min(1, (wall - runInWall) / OPTIONS_DRAW));
+  const pitchWall = revealing ? wall : Math.min(Math.max(0, wall - RUN_UP), runInWall);
+  const t = clock.storyAt(pitchWall);
+  const optionsIn = revealing ? 0 : Math.max(0, Math.min(1, (wall - RUN_UP - runInWall) / OPTIONS_DRAW));
+  if (optionsIn >= 1 && optionsShownAt.current == null) optionsShownAt.current = performance.now();
 
   // Camera.
   const questionView = useMemo(
@@ -193,27 +216,52 @@ function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, onNext }
     else if (key === 0) view = revealViews[0];
     else {
       const keyWall = model.revealClock.wallAt(model.revealKeys()![key].at);
-      view = lerpView(revealViews[key - 1], revealViews[key], Math.min(1, Math.max(0, (revealPlayingWall - keyWall) / KEY_GLIDE)));
+      view = lerpView(revealViews[key - 1], revealViews[key], Math.min(1, Math.max(0, (wall - keyWall) / KEY_GLIDE)));
     }
   }
 
-  // Steps.
+  // Steps, as the app's _goToStep: the run-in's last step is the frozen
+  // question with its options; a reveal step lands just after its beats come
+  // in, mid-pause on a pause, and the last one on the end frame.
   const steps = revealing ? model.revealSteps : model.runInSteps;
-  const step = StoryModel.stepAt(steps, t);
+  const step = stepTarget ?? StoryModel.stepAt(steps, t);
   const caption = model.stepTextAt(t, revealing);
   const goToStep = (i: number) => {
-    if (i < 0 || i >= steps.length) return;
+    if (!steps.length) return;
+    i = Math.max(0, Math.min(steps.length - 1, i));
     const st = steps[i];
-    let target = clock.wallAt(st);
-    if (revealing && story.reveal.beats.some((b) => b.type === 'pause' && Math.abs(b.at - st) < 1e-6)) target += BEAT_FADE_IN;
-    if (!revealing && i === steps.length - 1 && st >= 0) target = runInWall + OPTIONS_DRAW;
+    let target: number;
+    if (revealing) {
+      const c = model.revealClock;
+      const pause = story.reveal.beats.find((b) => b.type === 'pause' && Math.abs(b.at - st) < 1e-6);
+      target = c.wallAt(st);
+      if (i === steps.length - 1) target = c.wallDuration;
+      else if (pause) target += (pause.until - pause.at) / 2;
+      else target += BEAT_FADE_IN;
+      target = Math.min(c.wallDuration, Math.max(0, target));
+    } else {
+      target = i === steps.length - 1 ? questionEnd : RUN_UP + model.runInClock.wallAt(st);
+      // A pick waiting on the run-in plays now (the run-in was stopped).
+      if (pendingReveal.current) {
+        startReveal();
+        return;
+      }
+    }
     setPlaying(false);
     leadRef.current = 1;
     setLead(1);
+    setStepTarget(i);
     glide.current = { from: wall, to: target, start: performance.now() };
+  };
+  const stepBack = () => {
+    let i = step;
+    // Part way past a step while playing: back to its start first.
+    if (stepTarget == null && t > steps[i] + 0.05) i += 1;
+    goToStep(i - 1);
   };
   const replay = () => {
     glide.current = null;
+    setStepTarget(null);
     setWall(0);
     setPlaying(true);
   };
@@ -222,15 +270,13 @@ function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, onNext }
     // One answer per moment, even on a double tap.
     if (answered.current) return;
     answered.current = true;
-    const ms = Math.round(performance.now() - shownAt.current);
+    // Thinking time, from when the options appeared.
+    const ms = optionsShownAt.current == null ? 0 : Math.round(performance.now() - optionsShownAt.current);
     const option = story.options.find((o) => o.id === optionId)!;
     setChosenId(optionId);
-    setWall(0);
-    leadRef.current = 0;
-    setLead(0);
-    setPlaying(true);
-    glide.current = null;
     onAnswer(story, index, { optionId, correct: optionId === story.answer, ms, shade: option.shade });
+    if (playing && !glide.current && wall < questionEnd) pendingReveal.current = true;
+    else startReveal();
   };
 
   const chosen = story.options.find((o) => o.id === chosenId);
@@ -254,7 +300,7 @@ function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, onNext }
       <PitchCard ref={cardRef} data-testid="story-pitch">
         <StoryPitch
           model={model}
-          wall={revealing ? revealPlayingWall : Math.min(wall, runInWall)}
+          wall={pitchWall}
           revealing={revealing}
           view={view}
           widthPx={width}
@@ -281,7 +327,7 @@ function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, onNext }
         </Hud>
         {steps.length > 1 && (
           <StepPill>
-            <button aria-label="Previous step" onClick={() => goToStep(step - 1)}>
+            <button aria-label="Previous step" onClick={stepBack}>
               ‹
             </button>
             {steps.map((_, i) => (
@@ -294,7 +340,7 @@ function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, onNext }
         )}
       </PitchCard>
 
-      {!revealing ? (
+      {chosenId == null ? (
         <div>
           <Hint>Play is paused. Pick your move.</Hint>
           <Options>
