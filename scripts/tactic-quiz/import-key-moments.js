@@ -34,46 +34,98 @@ const outFile = path.join(root, 'src', 'features', 'tacticQuiz', 'data', 'key-mo
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 const show = (file) => git('show', `${ref}:${file}`);
 
-// Moments the CTO ruled out by name, whatever STATUS.md says later.
-const DENY = new Set(['km46', 'km47', 'km63', 'km71', 'km72', 'km73']);
+// Ruled out by name, whatever STATUS.md says (retired there for good). km47
+// and km72 were on this list until review round e1 passed them (2026-12-09).
+const DENY = new Set(['km46', 'km63', 'km71', 'km73']);
 
 // Names that must never reach the page are checked by hash (bannedNames.js),
 // so they are not written in this repo.
 const { findBanned, sha } = require('./bannedNames');
 
-/** Which candidates STATUS.md marks as passing both checks. */
+/**
+ * Which candidates STATUS.md marks as passing both checks.
+ *
+ * STATUS.md is written in date order, so each moment's latest entry decides:
+ * - A table row (columns found by header: Clip check, Reviewers, State)
+ *   passes only with a passing clip check and passing reviewers (or "passed
+ *   both checks"). Any "fail", "retired" or "rejected" in the row fails it;
+ *   anything else ("waiting", "measured only") means not yet.
+ * - A review-round sentence ("round c3 put km32, ... through the full gate:
+ *   all ... match their clips ... reviewers") passes the moments it names, if
+ *   nothing in it says failed. It never overrides an earlier failing row or
+ *   "kmNN was left out": only a later passing table row can.
+ * - "kmNN was left out" takes it out.
+ */
 function passingFromStatus(md) {
-  const pass = new Set();
-  const out = new Set();
-  const failed = new Set();
-  // Table rows: | kmNN | from | frozen | title | clip check | reviewers | state |
-  for (const line of md.split('\n')) {
-    const cells = line.split('|').map((c) => c.trim());
-    if (cells.length < 8 || !/^km\d+$/.test(cells[1])) continue;
-    const [, id, , , , clip, reviewers, state] = cells;
-    const clipOk = /^pass\b/i.test(clip);
-    const reviewOk = /^pass\b/i.test(reviewers) || /passed both checks/i.test(state);
-    if (/fail/i.test(clip) || /fail/i.test(reviewers) || /fail/i.test(state)) failed.add(id);
-    else if (clipOk && reviewOk) pass.add(id);
+  const events = []; // [position, id, 'pass' | 'fail' | 'pending' | 'prose' | 'out']
+  const lines = md.split('\n');
+  let pos = 0;
+  let cols = null;
+  const lineAt = [];
+  for (const line of lines) {
+    lineAt.push(pos);
+    pos += line.length + 1;
   }
-  // Review rounds written as prose, one sentence: "round c3 put km32, km34 ...
-  // and km67 through the full gate: all ten match their clips, ... from five
-  // blind reviewers." Both checks must be named, nothing in it may say failed,
-  // and "kmNN was left out" (or a failing table row) always wins.
-  const prose = md
-    .split('\n')
-    .filter((line) => !line.trim().startsWith('|'))
-    .join('\n');
-  const flat = prose.replace(/\s+/g, ' ');
-  const sentences = prose.split(/\n\s*\n/).flatMap((para) => para.replace(/\s+/g, ' ').split(/(?<=\.)\s/));
-  for (const sentence of sentences) {
-    const m = sentence.match(/put ((?:km\d+[ ,and]*)+) through the full gate: all [^.]*?match their clips/i);
-    if (!m || !/reviewers/i.test(sentence) || /fail/i.test(sentence)) continue;
-    for (const id of m[1].match(/km\d+/g)) pass.add(id);
+  lines.forEach((line, n) => {
+    if (!line.trim().startsWith('|')) {
+      cols = cols && line.trim() === '' ? null : cols;
+      return;
+    }
+    const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+    if (/^moment$/i.test(cells[0] || '')) {
+      const find = (re) => cells.findIndex((c) => re.test(c));
+      cols = { clip: find(/^clip check/i), reviewers: find(/^reviewers/i), state: find(/^state/i) };
+      return;
+    }
+    if (!/^km\d+$/.test(cells[0] || '')) return;
+    // A row with no header above it: the first table's layout
+    // (Moment | From | Frozen at | Title | Clip check | Reviewers | State).
+    const c = cols || { clip: 4, reviewers: 5, state: 6 };
+    const cell = (i) => (i >= 0 ? cells[i] || '' : '');
+    const clip = cell(c.clip);
+    const reviewers = cell(c.reviewers);
+    const state = cell(c.state);
+    const row = cells.join(' | ');
+    let verdict = 'pending';
+    if (/fail|retired|rejected/i.test(row)) verdict = 'fail';
+    else if (/^pass\b/i.test(clip) && (/^pass\b/i.test(reviewers) || /passed both checks/i.test(state))) verdict = 'pass';
+    events.push([lineAt[n], cells[0], verdict]);
+  });
+
+  // Prose only (table lines removed, so a table never merges into a sentence),
+  // keeping each sentence's place in the file.
+  // (blanked to the same length, so positions still match the file).
+  const prose = lines.map((l) => (l.trim().startsWith('|') ? ' '.repeat(l.length) : l)).join('\n');
+  let at = 0;
+  for (const para of prose.split(/\n\s*\n/)) {
+    const paraAt = prose.indexOf(para, at);
+    at = paraAt + para.length;
+    const flatPara = para.replace(/\s+/g, ' ');
+    let offset = 0;
+    for (const sentence of flatPara.split(/(?<=\.)\s/)) {
+      const sAt = paraAt + offset;
+      offset += sentence.length + 1;
+      const m = sentence.match(/put ((?:km\d+[ ,and]*)+) through the full gate: all [^.]*?match their clips/i);
+      if (m && /reviewers/i.test(sentence) && !/fail/i.test(sentence)) {
+        for (const id of m[1].match(/km\d+/g)) events.push([sAt, id, 'prose']);
+      }
+      for (const o of sentence.matchAll(/\b(km\d+) was left out/gi)) events.push([sAt + o.index, o[1], 'out']);
+    }
   }
-  for (const m of flat.matchAll(/\b(km\d+) was left out/gi)) out.add(m[1]);
-  return [...pass]
-    .filter((id) => !out.has(id) && !failed.has(id) && !DENY.has(id))
+
+  events.sort((a, b) => a[0] - b[0]);
+  const state = new Map();
+  for (const [, id, what] of events) {
+    const now = state.get(id);
+    if (what === 'prose') {
+      if (now !== 'fail' && now !== 'out') state.set(id, 'pass');
+    } else {
+      state.set(id, what);
+    }
+  }
+  return [...state]
+    .filter(([id, v]) => v === 'pass' && !DENY.has(id))
+    .map(([id]) => id)
     .sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)));
 }
 

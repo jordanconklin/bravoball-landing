@@ -36,6 +36,33 @@ test('a failing table row, or a note that mentions a failure, never passes', () 
   assert.ok(!out.includes('km92'));
 });
 
+test('the latest entry decides: a later round can pass a moment that failed before, and undo a pass', () => {
+  const md =
+    STATUS +
+    `
+## Update: review round e1
+
+| Moment | Title | Clip check | Reviewers (round e1) | State |
+|---|---|---|---|---|
+| km47 | Draw two, release | pass | pass (median 9 on every axis, 5 reviewers) | **passed both checks** |
+| km90 | New one | pass | pass (median 9 on every axis, 5 reviewers) | **passed both checks** |
+| km34 | Feed the wide runner | pass | failed: accuracy median 8 | fix, then re-review |
+| km93 | Waiting | pass | incomplete: 4 of 5 reviews | waiting for reviewers |
+| km94 | Gone | pass with one hand fix | - | retired: too many estimated players |
+`;
+  const out = passingFromStatus(md);
+  // km47 failed and was left out earlier; round e1's passing row wins.
+  assert.ok(out.includes('km47'));
+  assert.ok(out.includes('km90'));
+  // km34 passed in round c3, then failed in e1.
+  assert.ok(!out.includes('km34'));
+  assert.ok(!out.includes('km93'));
+  assert.ok(!out.includes('km94'));
+  // A prose round never overrides an earlier failing row.
+  const prose = md + '\nRound e2 put km34 through the full gate: all match their clips and five blind reviewers passed it.';
+  assert.ok(!passingFromStatus(prose).includes('km34'));
+});
+
 test('ruled-out moments never pass, whatever the notes say', () => {
   const md = STATUS + '\nround c4 put km46, km63 and km71 through the full gate: all three match their clips.';
   const out = passingFromStatus(md);

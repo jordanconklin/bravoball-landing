@@ -79,7 +79,12 @@ export interface Story {
     beats: StoryBeat[];
     imaginedFrom?: number;
   };
-  camera: { question?: P[]; reveal?: P[] | { at: number; points: P[] }[] };
+  camera: {
+    question?: P[];
+    reveal?: P[] | { at: number; points: P[] }[];
+    /** Keep dots out from under the reveal's step pager (default true). */
+    pagerClear?: boolean;
+  };
   tags: { target: string; text: string }[];
   bravo: Partial<Record<Shade, string>>;
   measured: boolean;
@@ -585,6 +590,28 @@ export class StoryModel {
           pts.push([x + r, y], [x - r, y], [x, y + r], [x, y - r]);
         }
       }
+    }
+    return pts;
+  }
+
+  /**
+   * Whether the reveal's camera keeps dots out from under the step pager's
+   * corner: the pager shows (more than one step) and the story doesn't opt
+   * out (camera.pagerClear: false, as the app's first ten do).
+   */
+  get revealPagerClear(): boolean {
+    return this.story.camera.pagerClear !== false && this.revealSteps.length > 1;
+  }
+
+  /** Every player, at 13 times through reveal camera key [i]'s part of the reveal. */
+  revealClearPoints(i: number): P[] {
+    const keys = this.revealKeys();
+    const from = keys ? keys[i].at : 0;
+    const until = !keys || i + 1 >= keys.length ? this.story.reveal.end : keys[i + 1].at;
+    const pts: P[] = [];
+    for (let k = 0; k <= 12; k++) {
+      const t = from + ((until - from) * k) / 12;
+      for (const p of this.story.players) pts.push(this.playerAt(p.id, t));
     }
     return pts;
   }

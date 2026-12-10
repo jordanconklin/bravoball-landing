@@ -218,6 +218,9 @@ export function StoryPitch({ model, wall, revealing, view, widthPx, optionsIn, c
         const color = ballArrow ? '#FFFFFF' : teamTint(model.moverOf(b));
         const path = pathBetween(from, to, { loft: style === 'loft', bend: b.bend, dribble: style === 'carry' ? ui(1.5) : 0 });
         const width = Math.max(px(1.8), ui(style === 'shot' ? 0.6 : 0.45));
+        // Runs and presses are dashed, as in the app (fading in as they draw).
+        const dashed = style === 'run' || style === 'press';
+        const dash = Math.max(0.02, ui(1.3) / Math.max(1e-6, Math.hypot(to[0] - from[0], to[1] - from[1])));
         return (
           <g key={key} opacity={a}>
             <path
@@ -227,8 +230,8 @@ export function StoryPitch({ model, wall, revealing, view, widthPx, optionsIn, c
               strokeWidth={width}
               strokeLinecap="round"
               pathLength={1}
-              strokeDasharray={style === 'run' ? undefined : `${k} 1`}
-              opacity={style === 'run' ? k : 1}
+              strokeDasharray={dashed ? `${dash} ${dash}` : `${k} 1`}
+              opacity={dashed ? k : 1}
             />
             {k >= 0.98 && head(to, path.dir, Math.max(px(7), ui(1.4)), color)}
           </g>

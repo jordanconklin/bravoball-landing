@@ -6,6 +6,7 @@ import path from 'path';
 import { scrubProps } from './analytics';
 import { isLiveHost, PUZZLES_PER_DAY, TOTAL_DAYS } from './config';
 import { dayNumber, phaseFor, testDateString } from './dayclock';
+import { clearPagerCorner, frameView, pagerSize, ViewBox } from './pitchArt';
 import { ALL_MOMENTS, momentsForDay, watchUrl } from './moments';
 import { PathScreen } from './PathScreen';
 import { getSignupId, loadProgress, markDayComplete, recordAnswer, recordDayVisit, streak } from './progress';
@@ -59,6 +60,10 @@ describe('key moments data', () => {
     expect(momentsForDay(2)[0]).toBe(ALL_MOMENTS[5]);
     expect(momentsForDay(0)).toEqual([]);
     expect(momentsForDay(8)).toEqual([]);
+    // Today's data: 31 moments, so days 1 to 6 play and day 7 is coming soon.
+    expect(n).toBe(31);
+    expect(momentsForDay(6)).toHaveLength(5);
+    expect(momentsForDay(7)).toEqual([]);
   });
 
   test('no team, player or data-provider names anywhere in the quiz', () => {
@@ -123,6 +128,45 @@ describe('story engine (port of the app)', () => {
         expect(Number.isFinite(b[0]) && Number.isFinite(b[1])).toBe(true);
       }
     }
+  });
+});
+
+describe('reveal framing (the app\'s camera.pagerClear)', () => {
+  const WIDTH = 340;
+  const dotUnderPager = (v: ViewBox, pts: [number, number][], steps: number) => {
+    const scale = WIDTH / v.w;
+    const r = Math.max(5, 1.55 * Math.sqrt(scale * 4)) / scale;
+    const pager = pagerSize(steps);
+    const x1 = v.x + v.w - 8 / scale;
+    const y1 = v.y + v.h - 8 / scale;
+    return pts.some(([x, y]) => {
+      const X = y;
+      const Y = 105 - x;
+      return X > x1 - pager.w / scale - r && X < x1 + r && Y > y1 - pager.h / scale - r && Y < y1 + r;
+    });
+  };
+
+  test('the first ten opt out; every new moment keeps its dots out from under the step pager', () => {
+    const first = ALL_MOMENTS.slice(0, 10);
+    expect(first.every((s) => s.camera.pagerClear === false)).toBe(true);
+    for (const s of ALL_MOMENTS.slice(10)) {
+      const m = new StoryModel(s);
+      expect(m.revealPagerClear).toBe(true);
+      const n = m.revealKeys()?.length ?? 1;
+      for (let i = 0; i < n; i++) {
+        const base = frameView(m.revealFramingAt(i), { aspect: 4 / 3, authored: m.authoredCamera, topFrac: 0.12 });
+        const pts = m.revealClearPoints(i);
+        const v = clearPagerCorner(base, pts, { widthPx: WIDTH, pager: pagerSize(m.revealSteps.length) });
+        expect(dotUnderPager(v, pts, m.revealSteps.length)).toBe(false);
+        // It only ever steps back, never closer.
+        expect(v.w).toBeGreaterThanOrEqual(base.w - 1e-9);
+      }
+    }
+  });
+
+  test('a view with nothing under the pager is left as it is', () => {
+    const v = { x: 0, y: 0, w: 40, h: 30 };
+    expect(clearPagerCorner(v, [[100, 5]], { widthPx: WIDTH, pager: pagerSize(3) })).toBe(v);
   });
 });
 

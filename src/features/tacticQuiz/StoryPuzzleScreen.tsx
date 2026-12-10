@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styled from '@emotion/styled';
 import { motion } from 'framer-motion';
 import { watchUrl } from './moments';
-import { frameView, lerpView, PITCH, ViewBox } from './pitchArt';
+import { clearPagerCorner, frameView, lerpView, pagerSize, PITCH, ViewBox } from './pitchArt';
 import { AnswerRecord, DayProgress, FairVote } from './progress';
 import { BEAT_FADE_IN, Shade, Story, StoryModel } from './story';
 import { StoryPitch } from './StoryPitch';
@@ -211,10 +211,15 @@ function MomentPlayer({ story, index, isLast, saved, onAnswer, onWatch, vote, on
   );
   const revealViews = useMemo(() => {
     const n = model.revealKeys()?.length ?? 1;
-    return Array.from({ length: n }, (_, i) =>
-      frameView(model.revealFramingAt(i), { aspect: ASPECT, authored: model.authoredCamera, topFrac: TOP_FRAC })
-    );
-  }, [model]);
+    return Array.from({ length: n }, (_, i) => {
+      const v = frameView(model.revealFramingAt(i), { aspect: ASPECT, authored: model.authoredCamera, topFrac: TOP_FRAC });
+      // As the app: keep every dot out from under the step pager (new
+      // moments; the first ten opt out with camera.pagerClear: false).
+      return model.revealPagerClear
+        ? clearPagerCorner(v, model.revealClearPoints(i), { widthPx: width, pager: pagerSize(model.revealSteps.length) })
+        : v;
+    });
+  }, [model, width]);
   let view: ViewBox = questionView;
   if (revealing) {
     const key = model.revealKeyAt(t);
