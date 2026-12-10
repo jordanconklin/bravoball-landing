@@ -1,5 +1,7 @@
-// Vercel cron (see vercel.json, hourly): emails each person whose next day of
-// the tactics quiz has opened (24 hours after they finished the day before).
+// Emails each person whose next day of the tactics quiz has opened (24 hours
+// after they finished the day before). Called hourly by the GitHub Action
+// (.github/workflows/tactic-quiz-reminders.yml) and daily by the Vercel cron
+// (vercel.json; the Hobby plan allows no more), both with CRON_SECRET.
 // Dry run unless TACTIC_QUIZ_EMAIL_ENABLED=true. ?dry_run=1 forces a dry run.
 const { createClient } = require('@supabase/supabase-js');
 const { resendBatchSender, resendSender, runReminders, scrub, supabaseStore } = require('../_lib/tacticQuizEmail');
