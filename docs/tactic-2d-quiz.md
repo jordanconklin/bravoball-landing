@@ -42,6 +42,7 @@ What the anon key (the page) can do: add a signup and read the start date. It ca
 1. In PostHog, create a **new project** called **Web Quiz** (not the app's project).
 2. Copy its Project API key into `REACT_APP_POSTHOG_WEB_QUIZ_KEY`.
 3. If the PostHog org is in the EU, also set `REACT_APP_POSTHOG_WEB_QUIZ_HOST=https://eu.i.posthog.com` (default is US).
+4. Nothing to set up for privacy: the page only ever sends PostHog a SHA-256 hash of the signup's row id (`signup_hash`), never the row id itself, and no email. See Analytics below for how to match a hash to a row.
 
 ### 3. Resend
 
@@ -110,12 +111,19 @@ Every email has a "Stop these emails" link and a one-click `List-Unsubscribe` he
 
 ## Analytics
 
-Project: PostHog **Web Quiz**, live host only. Events carry PostHog's anonymous id and, after signing up in that browser, the signup's Supabase row id (`signup_id`, also the identified person id). No email, no name. Every event has `quiz = 'tactic-2d-quiz'`, first-touch UTM tags as `first_utm_*`, and the visit's own UTM tags as `utm_*` (e.g. `utm_content = day2` from the day 2 email).
+Project: PostHog **Web Quiz**, live host only. Events carry PostHog's anonymous id and, after signing up in that browser, `signup_hash`: a one-way SHA-256 hash of the signup's Supabase row id, worked out in the page. It is also the identified person id. The raw row id never reaches PostHog, as the person id or as a property: it is the key that unsubscribes someone, and the hash can't be turned back into it. The page also drops any property value that looks like a raw row id, as a last guard. No email, no name.
+
+To match a PostHog person to a signup row (only someone with access to Supabase can do this), hash the rows in the Supabase SQL editor and look up the `signup_hash`:
+
+```sql
+select id, position, created_at, encode(sha256(id::text::bytea), 'hex') as signup_hash
+from tactic_quiz_signups;
+``` Every event has `quiz = 'tactic-2d-quiz'`, first-touch UTM tags as `first_utm_*`, and the visit's own UTM tags as `utm_*` (e.g. `utm_content = day2` from the day 2 email).
 
 | Event | When | Properties |
 |---|---|---|
 | `signup_page_view` | the signup form is shown | |
-| `signup` | a new signup is saved | `position`, `signup_id` |
+| `signup` | a new signup is saved | `position` (plus `signup_hash`, registered on this and every later event) |
 | `day_visit` | first page visit on a test day, per browser | `day`, `is_return`, `first_day` |
 | `quiz_start` | taps Start or Keep going | `day`, `resumed` |
 | `puzzle_answered` | picks an option (once per moment) | `day`, `puzzle_id`, `puzzle_index`, `role`, `option_id`, `shade`, `correct`, `time_ms` |
@@ -127,7 +135,7 @@ Project: PostHog **Web Quiz**, live host only. Events carry PostHog's anonymous 
 
 ### Key queries (PostHog, SQL insight)
 
-**Day 2 return of day 1 finishers** (the decision number). Add `AND properties.signed_up = true` to both parts to count only the signup group.
+**Day 2 return of day 1 finishers** (the decision number). Add `AND properties.signed_up = true` to both parts to count only the signup group. `person_id` is PostHog's person: for a signed-up browser it is the one identified by `signup_hash`, never the raw row id.
 
 ```sql
 WITH
@@ -198,6 +206,17 @@ GROUP BY moment
 ORDER BY pct_pro_move
 ```
 
+**Signups by position and source** (people, by `signup_hash`)
+
+```sql
+SELECT properties.position AS position, properties.first_utm_source AS source,
+  uniq(properties.signup_hash) AS signups
+FROM events
+WHERE event = 'signup'
+GROUP BY position, source
+ORDER BY signups DESC
+```
+
 ## Local run
 
 ```bash
@@ -207,4 +226,4 @@ npm start                 # http://localhost:3000/tactic-2d-quiz
 
 Put the local `API_URL` and `ANON_KEY` from `supabase status` into `.env.development.local` as `REACT_APP_SUPABASE_URL` and `REACT_APP_SUPABASE_ANON_KEY`, plus `REACT_APP_TACTIC_QUIZ_ALLOW_TEST_WRITES=true` so the local copy writes to the local table. In local and preview builds, `?preview_day=0..8` skips the start switch (0 = signup, 8 = ended) and `?reset=1` clears this browser's progress.
 
-Tests: `npm test` (page, data rules, the story engine, screens) and `npm run test:api` (email cron: dry run by default, redaction, once per day, the shared clock, days without moments; the importer's STATUS.md rule and name check).
+Tests: `npm test` (page, data rules, the story engine, screens) and `npm run test:api` (email cron: dry run by default, redaction, once per day, bad addresses, unclear sends, the shared clock, days without moments; the importer's STATUS.md rule and name check). `npm test` also checks that no PostHog call carries a raw row id.

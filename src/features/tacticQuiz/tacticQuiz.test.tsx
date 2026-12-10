@@ -1,5 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { scrubProps } from './analytics';
@@ -192,6 +193,57 @@ describe('progress and analytics', () => {
     expect(text).toContain('🟩🟩🟩🟥🟥');
     expect(text).not.toContain('@');
     expect(text.split('\n').pop()).toBe('https://example.test/tactic-2d-quiz');
+  });
+});
+
+describe('analytics never sees the raw row id', () => {
+  const RAW = 'AbCdEf12-3456-4789-8abc-def012345678';
+  const HASH = createHash('sha256').update(RAW.toLowerCase()).digest('hex');
+
+  test('identify, every event and every property carry only the hash', async () => {
+    const calls: unknown[] = [];
+    let sanitize: ((p: Record<string, unknown>) => Record<string, unknown>) | undefined;
+    const fake = {
+      init: (_k: string, opts: { sanitize_properties: typeof sanitize }) => {
+        sanitize = opts.sanitize_properties;
+      },
+      register: (p: unknown) => calls.push(['register', p]),
+      register_for_session: (p: unknown) => calls.push(['register_for_session', p]),
+      identify: (id: unknown) => calls.push(['identify', id]),
+      capture: (e: unknown, p: unknown) => calls.push(['capture', e, p]),
+    };
+    const env = { ...process.env };
+    process.env.REACT_APP_POSTHOG_WEB_QUIZ_KEY = 'phc_test';
+    process.env.REACT_APP_TACTIC_QUIZ_LIVE_HOST = window.location.hostname;
+    let a: typeof import('./analytics') | undefined;
+    jest.isolateModules(() => {
+      jest.doMock('posthog-js', () => ({ __esModule: true, default: fake }));
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      a = require('./analytics');
+    });
+    const analytics = a!;
+    // A returning signed-up browser, then a new signup, then events, one of
+    // which (wrongly) passes the raw id: it is dropped.
+    analytics.initAnalytics({ utm_source: 'email' }, { utm_content: 'day2' }, RAW);
+    await analytics.identifySignup(RAW);
+    analytics.track('signup', { position: 'CM', signup_id: RAW });
+    analytics.track('puzzle_answered', { day: 1, puzzle_id: 'km32', note: `row ${RAW}` });
+    const urlProps = sanitize!({ $current_url: `https://x.test/tactic-2d-quiz?u=${RAW}`, signup_id: RAW, day: 1 });
+    process.env = env;
+
+    const sent = JSON.stringify([calls, urlProps]).toLowerCase();
+    expect(calls.length).toBeGreaterThan(0);
+    expect(sent).not.toContain(RAW.toLowerCase());
+    expect(calls).toContainEqual(['identify', HASH]);
+    expect(calls).toContainEqual(['register', { signup_hash: HASH, signed_up: true }]);
+    expect(calls).toContainEqual(['capture', 'signup', { position: 'CM' }]);
+    expect(urlProps).toEqual({ $current_url: 'https://x.test/tactic-2d-quiz', day: 1 });
+  });
+
+  test('the hash matches Postgres encode(sha256(id::text::bytea), hex)', async () => {
+    const { hashSignupId } = jest.requireActual('./analytics') as typeof import('./analytics');
+    expect(await hashSignupId(RAW)).toBe(HASH);
+    expect(HASH).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 

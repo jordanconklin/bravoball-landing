@@ -129,8 +129,10 @@ export default function TacticQuizPage() {
       if (result.status === 'created') {
         setSignupId(result.id);
         setSignupIdState(result.id);
-        identifySignup(result.id);
-        track('signup', { position: input.position, signup_id: result.id });
+        // PostHog only ever gets the hash of the row id (identify registers
+        // it as signup_hash on this and every later event).
+        await identifySignup(result.id);
+        track('signup', { position: input.position });
       }
       return result.status;
     },

@@ -1,6 +1,8 @@
 // PostHog for the browser test only, in its own "Web Quiz" project (never the
-// app's project). Events carry the anonymous PostHog id plus, once known, the
-// signup's Supabase row id. No email, no name.
+// app's project). Events carry the anonymous PostHog id plus, once known, a
+// one-way SHA-256 hash of the signup's row id (signup_hash). The raw row id
+// never reaches PostHog: it can unsubscribe someone and is their row's key.
+// No email, no name.
 import posthog from 'posthog-js';
 import { isLiveHost } from './config';
 import { Utm } from './progress';
@@ -22,14 +24,36 @@ let ready = false;
 const key = () => process.env.REACT_APP_POSTHOG_WEB_QUIZ_KEY;
 const host = () => process.env.REACT_APP_POSTHOG_WEB_QUIZ_HOST || 'https://us.i.posthog.com';
 
-/** Drops anything that looks like an email, as a last guard. */
+// A raw row id (a uuid) anywhere in a value. The hash is 64 hex characters
+// with no dashes, so it never matches.
+const RAW_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+/** Drops anything that looks like an email or a raw row id, as a last guard. */
 export function scrubProps(props: Props): Props {
   const out: Props = {};
   for (const [k, v] of Object.entries(props)) {
-    if (typeof v === 'string' && v.includes('@')) continue;
+    if (typeof v === 'string' && (v.includes('@') || RAW_ID.test(v))) continue;
     out[k] = v;
   }
   return out;
+}
+
+/**
+ * The id PostHog sees: SHA-256 of the row id, as hex. One way, so the value
+ * in PostHog can't unsubscribe anyone or be read as their row. The same row
+ * gives the same hash on every device. Matches Postgres
+ * encode(sha256(id::text::bytea), 'hex'). Null when the browser can't hash
+ * (then nothing is tied to the signup).
+ */
+export async function hashSignupId(signupId: string): Promise<string | null> {
+  try {
+    const subtle = typeof crypto !== 'undefined' ? crypto.subtle : undefined;
+    if (!subtle) return null;
+    const digest = await subtle.digest('SHA-256', new TextEncoder().encode(signupId.toLowerCase()));
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -49,11 +73,15 @@ export function initAnalytics(firstUtm: Utm, visitUtm: Utm, signupId: string | n
     disable_surveys: true,
     persistence: 'localStorage+cookie',
     person_profiles: 'always',
-    // Keep query strings (they can hold the row id) out of the URL props.
+    // Keep query strings out of the URL props, and never let a raw row id
+    // through on any property.
     sanitize_properties: (properties) => {
       for (const prop of ['$current_url', '$referrer', '$initial_current_url', '$initial_referrer']) {
         const value = properties[prop];
         if (typeof value === 'string') properties[prop] = value.split('?')[0];
+      }
+      for (const [prop, value] of Object.entries(properties)) {
+        if (typeof value === 'string' && RAW_ID.test(value)) delete properties[prop];
       }
       return properties;
     },
@@ -63,14 +91,16 @@ export function initAnalytics(firstUtm: Utm, visitUtm: Utm, signupId: string | n
   posthog.register(scrubProps({ quiz: 'tactic-2d-quiz', ...first }));
   if (Object.keys(visitUtm).length > 0) posthog.register_for_session(scrubProps({ ...visitUtm }));
   ready = true;
-  if (signupId) identifySignup(signupId);
+  if (signupId) void identifySignup(signupId);
 }
 
-/** Ties this browser to the signup row (a random uuid, not personal). */
-export function identifySignup(signupId: string) {
+/** Ties this browser to the signup, by the hash of its row id only. */
+export async function identifySignup(signupId: string): Promise<void> {
   if (!ready) return;
-  posthog.identify(signupId);
-  posthog.register({ signup_id: signupId, signed_up: true });
+  const hash = await hashSignupId(signupId);
+  if (!hash) return;
+  posthog.identify(hash);
+  posthog.register({ signup_hash: hash, signed_up: true });
 }
 
 export function track(event: QuizEvent, props: Props = {}) {
