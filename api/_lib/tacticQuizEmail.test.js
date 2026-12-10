@@ -464,3 +464,20 @@ test('people on different days in one run: each gets their own day, keyed per pe
   assert.equal(store.status.get(`${ID2}:2`), 'sent');
   assert.equal(store.status.get(`${ID1}:3`), 'sent');
 });
+
+test('people who joined before the rolling schedule get one "Day 1 is open" email, then the usual ones', async () => {
+  const signups = [
+    { id: ID1, email: 'early@x.test', access_token: KEY1, day1_email_due: true },
+    { id: ID2, email: 'new@x.test', day1_email_due: false },
+  ];
+  const opts = { signups, completions: [], sends: [], totalDays: 7, perDay: 5, momentCount: 31, now: NOW };
+  assert.deepEqual(dueReminders(opts).map((r) => [r.id, r.day]), [[ID1, 1]]);
+  assert.deepEqual(dueReminders({ ...opts, sends: [{ signup_id: ID1, day: 1 }] }), []);
+  // Once they play day 1, the flag no longer matters.
+  const played = [{ signup_id: ID1, day: 1, completed_at: FINISHED }];
+  assert.deepEqual(dueReminders({ ...opts, completions: played }).map((r) => [r.id, r.day]), [[ID1, 2]]);
+  const e = buildEmail({ day: 1, signupId: ID1, accessToken: KEY1, siteUrl: 'https://example.test' });
+  assert.equal(e.subject, 'The tactics test is open: play Day 1');
+  assert.ok(e.link.includes(`k=${KEY1}`));
+  assert.ok(!/[–—]/.test(e.text + e.subject + e.html));
+});

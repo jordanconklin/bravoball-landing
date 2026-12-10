@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import styled from '@emotion/styled';
 import { motion } from 'framer-motion';
-import { Progress } from './progress';
+import { Progress, dayProgress } from './progress';
 import { TOTAL_DAYS } from './config';
 import { countdownText } from './schedule';
 import { momentsForDay } from './moments';
@@ -23,12 +23,24 @@ interface Props {
   onBack: () => void;
 }
 
-export function DayCompleteScreen({ day, progress, signedUp, unlockAt, nextSoon, nextOpen, now, onShare, onBack }: Props) {
+export function DayCompleteScreen({
+  day,
+  progress,
+  signedUp,
+  unlockAt,
+  nextSoon,
+  nextOpen,
+  now,
+  onShare,
+  onBack,
+}: Props) {
   const [copied, setCopied] = useState<string | null>(null);
   const [manual, setManual] = useState<string | null>(null);
   const score = dayScore(progress, day);
   const outOf = momentsForDay(day).length;
   const last = day >= TOTAL_DAYS;
+  // Finished on another device: this browser has no answers to score.
+  const playedHere = Object.keys(dayProgress(progress, day).answers).length > 0;
 
   const share = async () => {
     const text = shareText(progress, day, cleanLink());
@@ -53,14 +65,20 @@ export function DayCompleteScreen({ day, progress, signedUp, unlockAt, nextSoon,
         transition={{ duration: 0.7 }}
       />
       <Heading>{last ? 'Test week complete!' : `Day ${day} done!`}</Heading>
-      <ScoreCard>
-        <Big>
-          {score}
-          <small> / {outOf}</small>
-        </Big>
-        <div>pro moves today</div>
-        <Squares aria-label={`${score} of ${outOf} best moves`}>{resultSquares(progress, day)}</Squares>
-      </ScoreCard>
+      {playedHere ? (
+        <ScoreCard>
+          <Big>
+            {score}
+            <small> / {outOf}</small>
+          </Big>
+          <div>pro moves today</div>
+          <Squares aria-label={`${score} of ${outOf} best moves`}>{resultSquares(progress, day)}</Squares>
+        </ScoreCard>
+      ) : (
+        <ScoreCard data-testid="played-elsewhere">
+          <div>You finished this day on another device.</div>
+        </ScoreCard>
+      )}
 
       {last ? (
         <Tomorrow>
@@ -88,12 +106,20 @@ export function DayCompleteScreen({ day, progress, signedUp, unlockAt, nextSoon,
       )}
 
       <Actions>
-        <ChunkyButton tone="yellow" onClick={share} data-testid="share">
-          Share my score
-        </ChunkyButton>
+        {playedHere && (
+          <ChunkyButton tone="yellow" onClick={share} data-testid="share">
+            Share my score
+          </ChunkyButton>
+        )}
         {copied && <Copied role="status">{copied}</Copied>}
         {manual && (
-          <ManualCopy readOnly value={manual} rows={4} onFocus={(e) => e.currentTarget.select()} aria-label="Your score to copy" />
+          <ManualCopy
+            readOnly
+            value={manual}
+            rows={4}
+            onFocus={(e) => e.currentTarget.select()}
+            aria-label="Your score to copy"
+          />
         )}
         <ChunkyButton tone="gray" onClick={onBack}>
           Back to the path

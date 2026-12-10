@@ -34,7 +34,9 @@ function settingsFrom(env) {
  * Who is due a reminder now: people whose next day (the one after the last
  * day they finished, with every day before it finished too) opened 24 hours
  * after that finish, by [now], has its moments, is within the test, and has
- * not been emailed yet. Day 1 never gets one: it opens at signup, on the page.
+ * not been emailed yet. Day 1 opens on the page at signup, so it gets an email
+ * only for people who joined before the rolling schedule (day1_email_due) and
+ * haven't played yet.
  */
 function dueReminders({ signups, completions, sends, now, totalDays, perDay, momentCount = null }) {
   const doneBy = new Map();
@@ -49,11 +51,16 @@ function dueReminders({ signups, completions, sends, now, totalDays, perDay, mom
   const out = [];
   for (const s of signups) {
     if (!UUID.test(s.id) || !s.email) continue;
-    const days = doneBy.get(s.id);
-    if (!days) continue;
+    const days = doneBy.get(s.id) || new Map();
     let last = 0;
     while (days.has(last + 1)) last++;
-    if (last === 0) continue;
+    if (last === 0) {
+      // Joined before the rolling schedule and not played yet: one day 1 email.
+      if (s.day1_email_due === true && !emailed.has(`${s.id}:1`)) {
+        out.push({ id: s.id, email: s.email, token: TOKEN.test(s.access_token || '') ? s.access_token : null, day: 1, unlockAt: 0 });
+      }
+      continue;
+    }
     const day = last + 1;
     if (day > totalDays) continue;
     if (momentCount != null && momentCount < day * perDay) continue; // coming soon
@@ -110,10 +117,14 @@ function buildEmail({ day, signupId, accessToken = null, siteUrl, totalDays = 7 
   const link = `${siteUrl}/tactic-2d-quiz?${params.toString()}`;
   const unsubscribeUrl = `${siteUrl}/api/tactic-quiz/unsubscribe?u=${encodeURIComponent(signupId)}`;
   const last = day === totalDays;
-  const subject = last ? 'Last day: your final plays are open' : `Day ${day} is open: new plays`;
-  const intro = last
-    ? 'The last day of your tactics test just opened. Your final plays are waiting.'
-    : `Day ${day} of your tactics test just opened. New plays are waiting for you.`;
+  const subject =
+    day === 1 ? 'The tactics test is open: play Day 1' : last ? 'Last day: your final plays are open' : `Day ${day} is open: new plays`;
+  const intro =
+    day === 1
+      ? 'The BravoBall tactics test is open. Start Day 1 now: real match moments, drawn on a 2D pitch. Each new day opens 24 hours after you finish one.'
+      : last
+        ? 'The last day of your tactics test just opened. Your final plays are waiting.'
+        : `Day ${day} of your tactics test just opened. New plays are waiting for you.`;
   const cta = `Play Day ${day}`;
   const text = [intro, '', `${cta}: ${link}`, '', 'Bravo', '', `Stop these emails: ${unsubscribeUrl}`].join('\n');
   const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f2f3f7;font-family:Poppins,Arial,sans-serif;color:#2b2b33">
@@ -196,7 +207,7 @@ async function runReminders({
       const ok = isSendableAddress(r.email);
       if (!ok) bad++;
       log(
-        `[tactic-quiz email][dry-run] day ${r.day} (opened ${new Date(r.unlockAt).toISOString()}) -> ${redactEmail(r.email)} (signup ${shortId(r.id)}): ${
+        `[tactic-quiz email][dry-run] day ${r.day} (${r.unlockAt ? `opened ${new Date(r.unlockAt).toISOString()}` : 'joined before the rolling schedule'}) -> ${redactEmail(r.email)} (signup ${shortId(r.id)}): ${
           ok ? `"${email.subject}"` : 'skipped, the address is not valid'
         }`,
       );
@@ -382,7 +393,7 @@ function supabaseStore(sb) {
         () =>
           sb
             .from('tactic_quiz_signups')
-            .select('id, email, access_token')
+            .select('id, email, access_token, day1_email_due')
             .is('unsubscribed_at', null)
             .eq('is_13_or_older', true)
             .order('id'),

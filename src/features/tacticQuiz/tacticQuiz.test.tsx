@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -707,6 +707,58 @@ describe('whole page', () => {
     }
     window.localStorage.clear();
   });
+
+  test('a new device waits for the server: no false day 1 visit; a day played elsewhere has no hop and no 0/5', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const analytics = require('./analytics');
+    const spy = jest.spyOn(analytics, 'track');
+    const key = 'f'.repeat(64);
+    window.localStorage.clear();
+    pageModule.newPageLoadForTests();
+    window.history.replaceState(null, '', `/tactic-2d-quiz?k=${key}`);
+    let answer: (v: unknown) => void = () => {};
+    api.fetchProgress.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    render(<TacticQuizPage />);
+    // Nothing shown (and no visit counted) until the server answers.
+    expect(screen.queryByTestId('path')).not.toBeInTheDocument();
+    answer({ completions: { 1: Date.now() - 2 * 3600 * 1000 }, signupHash: null, clockOffset: 0 });
+    expect(await screen.findByTestId('path-countdown')).toHaveTextContent(/Day 2 opens in (21:59:\d\d|22:00:00)/);
+    expect(spy.mock.calls.filter(([e]) => e === 'day_visit')).toEqual([]);
+    // Played on another device: no hop, no score screen of its own...
+    expect(screen.queryByTestId('day-complete')).not.toBeInTheDocument();
+    // ...and when opened, no 0 / 5 and nothing to share.
+    fireEvent.click(screen.getByTestId('path-cta'));
+    expect(await screen.findByTestId('played-elsewhere')).toHaveTextContent('another device');
+    expect(screen.queryByTestId('share')).not.toBeInTheDocument();
+    spy.mockRestore();
+    window.localStorage.clear();
+  });
+
+  test('a finished day the server missed is sent again until it is recorded', async () => {
+    const key = '9'.repeat(64);
+    window.localStorage.clear();
+    window.localStorage.setItem('tq_access_v1', JSON.stringify(key));
+    pageModule.newPageLoadForTests();
+    window.history.replaceState(null, '', '/tactic-2d-quiz');
+    api.completeDay.mockClear();
+    api.fetchProgress.mockResolvedValue({ completions: {}, signupHash: null, clockOffset: 0 });
+    // The first try fails (offline); the next one is recorded.
+    api.completeDay.mockResolvedValueOnce(null).mockResolvedValueOnce(Date.now());
+    render(<TacticQuizPage />);
+    fireEvent.click(await screen.findByText('Start Day 1'));
+    const day = momentsForDay(1);
+    for (let i = 0; i < day.length; i++) {
+      fireEvent.click(await screen.findByTestId(`option-${day[i].answer}`));
+      if (i < day.length - 1) fireEvent.click(await screen.findByTestId('next-puzzle'));
+    }
+    await waitFor(() => expect(api.completeDay).toHaveBeenCalledTimes(1));
+    // Back online: it tries again.
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(api.completeDay).toHaveBeenCalledTimes(2));
+    expect(api.completeDay).toHaveBeenLastCalledWith(key, 1);
+    api.fetchProgress.mockResolvedValue(null);
+    window.localStorage.clear();
+  }, 20000);
 
   test('when the countdown reaches zero, the next day opens', async () => {
     const key = 'e'.repeat(64);

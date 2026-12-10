@@ -114,19 +114,30 @@ export default function TacticQuizPage() {
   const [now, setNow] = useState(() => Date.now());
   // The day the score screen is for (it stays put if the next day opens).
   const [doneDay, setDoneDay] = useState(1);
+  // The days the server has recorded for this person (null: not heard yet).
+  const [serverDone, setServerDone] = useState<Record<number, number> | null>(null);
 
-  // Sends days finished here (in order) that the server hasn't recorded, and
-  // takes the server's times back.
-  const syncUp = useCallback(async (key: string, server: Record<number, number>) => {
+  // Reads this person's days from the server, sends any day finished here
+  // that it hasn't recorded (in order), and takes the server's times and clock.
+  // False when the server couldn't be reached.
+  const loadServer = useCallback(async (key: string): Promise<boolean> => {
+    const server = await fetchProgress(key).catch(() => null);
+    if (!server) return false;
+    setOffset(server.clockOffset);
+    setNow(Date.now());
+    if (server.signupHash && !getSignupId()) identifyHash(server.signupHash);
     const local = completionsOf(loadProgress());
-    let merged = { ...server };
+    let merged = { ...server.completions };
     for (let d = 1; d <= TOTAL_DAYS && local[d] != null; d++) {
       if (merged[d] != null) continue;
-      const at = await completeDay(key, d);
+      const at = await completeDay(key, d).catch(() => null);
+      // Refused (too early on the server's clock) or offline: tried again later.
       if (at == null) break;
       merged = { ...merged, [d]: at };
     }
     setProgress(applyServerCompletions(merged));
+    setServerDone(merged);
+    return true;
   }, []);
 
   useEffect(() => {
@@ -148,28 +159,38 @@ export default function TacticQuizPage() {
       setPhase({ kind: 'signup' });
       return;
     }
-    // Play from what this browser knows at once; the server's record (days
-    // finished on another device, its clock) follows.
-    setPhase({ kind: 'quiz' });
-    if (!key) return;
+    if (!key) {
+      setPhase({ kind: 'quiz' });
+      return;
+    }
+    // With a key, wait for the server's record (days finished on another
+    // device, its clock) before showing a day, up to 4 seconds; then play
+    // from what this browser knows.
     let cancelled = false;
-    fetchProgress(key)
-      .then(async (server) => {
-        if (cancelled || !server) return;
-        setOffset(server.clockOffset);
-        if (server.signupHash && !id) identifyHash(server.signupHash);
-        await syncUp(key, server.completions);
-      })
-      .catch((err) => console.error("Could not load this player's days", err));
+    const show = () => {
+      if (cancelled) return;
+      setNow(Date.now());
+      setPhase({ kind: 'quiz' });
+    };
+    const fallback = setTimeout(show, 4000);
+    loadServer(key)
+      .catch((err) => console.error("Could not load this player's days", err))
+      .finally(() => {
+        clearTimeout(fallback);
+        show();
+      });
     return () => {
       cancelled = true;
+      clearTimeout(fallback);
     };
-  }, [syncUp]);
+  }, [loadServer]);
 
   const done = useMemo(() => completionsOf(progress), [progress]);
   const sched: Schedule = useMemo(() => {
     if (previewDay != null) {
-      return previewDay > TOTAL_DAYS ? { kind: 'ended', day: TOTAL_DAYS } : { kind: 'play', day: Math.max(1, previewDay) };
+      return previewDay > TOTAL_DAYS
+        ? { kind: 'ended', day: TOTAL_DAYS }
+        : { kind: 'play', day: Math.max(1, previewDay) };
     }
     return scheduleFor(done, now + offset);
   }, [previewDay, done, now, offset]);
@@ -185,6 +206,29 @@ export default function TacticQuizPage() {
   }, [sched.kind]);
 
   const signedUp = !!token || localPlayer === 'exists';
+
+  // Until the server has every day finished here (it opens the next day and
+  // times the email), try again every 30 seconds and when the browser comes
+  // back online or into view.
+  const needsSync =
+    !!token &&
+    previewDay == null &&
+    phase.kind === 'quiz' &&
+    (serverDone == null || Object.keys(done).some((d) => serverDone[Number(d)] == null));
+  useEffect(() => {
+    if (!needsSync || !token) return;
+    const run = () => {
+      loadServer(token).catch(() => undefined);
+    };
+    const t = setInterval(run, 30000);
+    window.addEventListener('online', run);
+    window.addEventListener('focus', run);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('online', run);
+      window.removeEventListener('focus', run);
+    };
+  }, [needsSync, token, loadServer]);
 
   // Visits: once per day per browser, with how many hours after the day
   // opened (the return measure); and a look while the next day is closed.
@@ -206,7 +250,10 @@ export default function TacticQuizPage() {
     }
     if (sched.kind === 'wait' && seenWait.current !== sched.day) {
       seenWait.current = sched.day;
-      track('countdown_view', { day: sched.day + 1, hours_left: hoursBetween(Date.now() + offset, sched.unlockAt) });
+      track('countdown_view', {
+        day: sched.day + 1,
+        hours_left: hoursBetween(Date.now() + offset, sched.unlockAt),
+      });
     }
     // Only when the phase or the day changes, not on every countdown tick.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -217,23 +264,28 @@ export default function TacticQuizPage() {
   const today = dayProgress(progress, day);
   const hop = view === 'path' && !!today.completedAt && !today.hopShown;
 
-  const handleSignup = useCallback(async (input: { email: string; position: string; isThirteenOrOlder: boolean }) => {
-    const result = await createSignup({ ...input, utm: getStoredUtm() });
-    if (result.status === 'created') {
-      setSignupId(result.id);
-      setAccessToken(result.token);
-      setToken(result.token);
-      // PostHog only ever gets the hash of the row id (identify registers
-      // it as signup_hash on this and every later event).
-      await identifySignup(result.id);
-      track('signup', { position: input.position });
-    } else {
-      // Already joined, or a test copy: the same reply, and they play here.
-      setLocalPlayer(result.status);
-      setLocalPlayerState(result.status);
-    }
-    return result.status;
-  }, []);
+  const handleSignup = useCallback(
+    async (input: { email: string; position: string; isThirteenOrOlder: boolean }) => {
+      const result = await createSignup({ ...input, utm: getStoredUtm() });
+      if (result.status === 'created') {
+        setSignupId(result.id);
+        setAccessToken(result.token);
+        setToken(result.token);
+        // Learn the server's clock now, so the countdown is right on this device.
+        loadServer(result.token).catch(() => undefined);
+        // PostHog only ever gets the hash of the row id (identify registers
+        // it as signup_hash on this and every later event).
+        await identifySignup(result.id);
+        track('signup', { position: input.position });
+      } else {
+        // Already joined, or a test copy: the same reply, and they play here.
+        setLocalPlayer(result.status);
+        setLocalPlayerState(result.status);
+      }
+      return result.status;
+    },
+    [loadServer],
+  );
 
   const startPlaying = useCallback(() => {
     setView('path');
@@ -244,7 +296,11 @@ export default function TacticQuizPage() {
     (story: Story, index: number, answer: StoryAnswer) => {
       const before = dayProgress(loadProgress(), day);
       if (before.answers[story.id]) return; // the first answer counts
-      let next = recordAnswer(day, story.id, { optionId: answer.optionId, correct: answer.correct, ms: answer.ms });
+      let next = recordAnswer(day, story.id, {
+        optionId: answer.optionId,
+        correct: answer.correct,
+        ms: answer.ms,
+      });
       track('puzzle_answered', {
         day,
         puzzle_id: story.id,
@@ -261,18 +317,24 @@ export default function TacticQuizPage() {
       const all = momentsForDay(day);
       if (!before.completedAt && all.every((m) => dayProgress(next, day).answers[m.id])) {
         next = markDayComplete(day, new Date(Date.now() + offset));
-        track('day_complete', { day, score: dayScore(next, day), out_of: all.length });
+        track('day_complete', {
+          day,
+          score: dayScore(next, day),
+          out_of: all.length,
+        });
         if (token && previewDay == null) {
           completeDay(token, day)
             .then((at) => {
-              if (at != null) setProgress(applyServerCompletions({ [day]: at }));
+              if (at == null) return; // retried until recorded (see needsSync)
+              setProgress(applyServerCompletions({ [day]: at }));
+              setServerDone((prev) => ({ ...(prev ?? {}), [day]: at }));
             })
             .catch((err) => console.error('Could not record the finished day', err));
         }
       }
       setProgress(next);
     },
-    [day, offset, token, previewDay]
+    [day, offset, token, previewDay],
   );
 
   // "Was this fair?": optional, one vote per moment per browser, changeable.
@@ -291,7 +353,7 @@ export default function TacticQuizPage() {
       });
       setProgress(next);
     },
-    [day]
+    [day],
   );
 
   const showDone = useCallback(() => {
@@ -324,7 +386,10 @@ export default function TacticQuizPage() {
             showDone();
           }}
           onStart={() => {
-            track('quiz_start', { day, resumed: Object.keys(today.answers).length > 0 });
+            track('quiz_start', {
+              day,
+              resumed: Object.keys(today.answers).length > 0,
+            });
             setView('puzzle');
           }}
           onShowDone={showDone}
@@ -336,7 +401,13 @@ export default function TacticQuizPage() {
           stories={moments}
           progress={today}
           onAnswer={handleAnswer}
-          onWatch={(p) => track('watch_real_play_tap', { day, puzzle_id: p.id, answered: !!today.answers[p.id] })}
+          onWatch={(p) =>
+            track('watch_real_play_tap', {
+              day,
+              puzzle_id: p.id,
+              answered: !!today.answers[p.id],
+            })
+          }
           onFairVote={handleFairVote}
           onClose={() => setView('path')}
           onFinish={() => setView('path')}

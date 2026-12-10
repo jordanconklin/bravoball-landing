@@ -202,7 +202,9 @@ export function applyServerCompletions(server: Record<number, number>): Progress
     const iso = new Date(ms).toISOString();
     const current = dayProgress(next, Number(day));
     if (current.completedAt === iso) continue;
-    next = { ...next, [day]: { ...current, completedAt: iso } };
+    // A day finished on another device: no hop and no score screen here.
+    const elsewhere = !current.completedAt;
+    next = { ...next, [day]: { ...current, completedAt: iso, ...(elsewhere ? { hopShown: true } : {}) } };
   }
   if (next !== progress) writeJson(PROGRESS_KEY, next);
   return next;

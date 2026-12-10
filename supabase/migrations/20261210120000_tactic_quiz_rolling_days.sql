@@ -16,11 +16,47 @@ alter table public.tactic_quiz_signups
   add constraint tactic_quiz_signups_access_token_check
   check (access_token is null or access_token ~ '^[0-9a-f]{64}$');
 
--- Rows from before this change get a key (two random uuids, dashes dropped),
--- so their email links work too.
+-- People who joined before this change were waiting for a shared start date
+-- and were promised an email when it starts. They get one "Day 1 is open"
+-- email (with their key in the link), then the usual rolling reminders.
+alter table public.tactic_quiz_signups
+  add column if not exists day1_email_due boolean not null default false;
+
+-- Rows from before this change: flag the day 1 email and give them a key (two
+-- random uuids, dashes dropped), so their email links work too. Only rows
+-- without a key, so running this again changes nothing.
 update public.tactic_quiz_signups
-set access_token = replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '')
+set day1_email_due = true,
+    access_token = replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '')
 where access_token is null;
+
+-- The signup trigger also clears that flag on every new row, so a signup
+-- can't ask for the day 1 email itself (otherwise the same as before).
+create or replace function public.tactic_quiz_signup_throttle()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  -- The server's clock, never the caller's (a script can't back-date rows
+  -- past the limit), and one signup checked at a time.
+  new.created_at := timezone('utc', now());
+  new.unsubscribed_at := null;
+  new.day1_email_due := false;
+  perform pg_advisory_xact_lock(hashtext('tactic_quiz_signups'));
+  if (select count(*) from public.tactic_quiz_signups
+      where created_at > timezone('utc', now()) - interval '10 minutes') >= 120 then
+    raise exception 'too many signups right now, try again later' using errcode = 'P0001';
+  end if;
+  if (select count(*) from public.tactic_quiz_signups) >= 2000 then
+    raise exception 'the test is full' using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.tactic_quiz_signup_throttle() from public, anon, authenticated;
 
 create unique index if not exists tactic_quiz_signups_access_token_key
   on public.tactic_quiz_signups (access_token);
