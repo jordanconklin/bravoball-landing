@@ -42,15 +42,30 @@ const previewAllowed = () =>
  */
 let taken: { previewDay: number | null; visitUtm: Utm } | null = null;
 
+/**
+ * Whether this page load clears this browser's quiz progress: always in a
+ * local development build (npm start), and with ?reset=1 where previews are
+ * allowed. A production build (NODE_ENV 'production') only with ?reset=1 on a
+ * preview deploy that turned previews on, never on its own.
+ */
+/** Tests only: forget this load's URL reading, as a new page load would. */
+export function newPageLoadForTests() {
+  taken = null;
+}
+
+export function shouldResetOnLoad(nodeEnv: string | undefined, preview: boolean, resetParam: boolean): boolean {
+  return nodeEnv === 'development' || (preview && resetParam);
+}
+
 function takeUrlParams(): { previewDay: number | null; visitUtm: Utm } {
   // Once per page load (StrictMode runs effects twice in development).
   if (taken) return taken;
   const url = new URL(window.location.href);
-  // Local and preview builds: ?reset=1 starts this browser over.
-  if (previewAllowed() && url.searchParams.get('reset') === '1') {
-    clearTestStorage();
-    url.searchParams.delete('reset');
-  }
+  // Local development builds start this browser over on every load; local
+  // and preview builds also do with ?reset=1. Production never does.
+  const resetParam = url.searchParams.get('reset') === '1';
+  if (shouldResetOnLoad(process.env.NODE_ENV, previewAllowed(), resetParam)) clearTestStorage();
+  if (previewAllowed() && resetParam) url.searchParams.delete('reset');
   const utm: Utm = {};
   for (const k of UTM_KEYS) {
     const v = url.searchParams.get(k);

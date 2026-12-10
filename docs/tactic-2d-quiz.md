@@ -273,6 +273,6 @@ supabase start            # run with only the two tactic quiz migrations if the 
 npm start                 # http://localhost:3000/tactic-2d-quiz
 ```
 
-Put the local `API_URL` and `ANON_KEY` from `supabase status` into `.env.development.local` as `REACT_APP_SUPABASE_URL` and `REACT_APP_SUPABASE_ANON_KEY`, plus `REACT_APP_TACTIC_QUIZ_ALLOW_TEST_WRITES=true` so the local copy writes to the local table. In local and preview builds, `?preview_day=0..8` skips the start switch (0 = signup, 8 = ended) and `?reset=1` clears this browser's progress.
+Put the local `API_URL` and `ANON_KEY` from `supabase status` into `.env.development.local` as `REACT_APP_SUPABASE_URL` and `REACT_APP_SUPABASE_ANON_KEY`, plus `REACT_APP_TACTIC_QUIZ_ALLOW_TEST_WRITES=true` so the local copy writes to the local table. In local and preview builds, `?preview_day=0..8` skips the start switch (0 = signup, 8 = ended) and `?reset=1` clears this browser's progress. A local development build (`npm start`) clears it on every page load anyway, so each reload starts fresh; production and preview builds never do that.
 
 Tests: `npm test` (page, data rules, the story engine, screens) and `npm run test:api` (email cron: dry run by default, redaction, once per day, bad addresses, unclear sends, the shared clock, days without moments; the importer's STATUS.md rule and name check). `npm test` also checks that no PostHog call carries a raw row id.

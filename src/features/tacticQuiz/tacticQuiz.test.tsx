@@ -481,6 +481,67 @@ jest.mock('./api', () => ({
   createSignup: jest.fn(),
 }));
 
+describe('reset on load (local development builds only)', () => {
+  const seed = () => {
+    window.localStorage.setItem('tq_progress_v1', JSON.stringify({ 1: { answers: { x: { optionId: 'a', correct: true, ms: 1 } } } }));
+    window.localStorage.setItem('tq_signup_id', JSON.stringify('11111111-1111-4111-8111-111111111111'));
+  };
+  // A fresh page load (the page reads the address bar once per load) in a
+  // build with this NODE_ENV.
+  const loadPage = async (nodeEnv: string, url: string) => {
+    const env = process.env as Record<string, string | undefined>;
+    const before = env.NODE_ENV;
+    env.NODE_ENV = nodeEnv;
+    try {
+      window.history.replaceState(null, '', url);
+      (jest.requireMock('./api') as { fetchStartDate: jest.Mock }).fetchStartDate.mockResolvedValue(null);
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const page = require('./TacticQuizPage');
+      page.newPageLoadForTests();
+      const view = render(React.createElement(page.default));
+      expect(await screen.findByText('Can you read the game?')).toBeInTheDocument();
+      view.unmount();
+    } finally {
+      env.NODE_ENV = before;
+      // The next test's page reads its own address bar.
+      require('./TacticQuizPage').newPageLoadForTests();
+    }
+  };
+
+  test('a production build never resets on load, with or without ?reset=1', async () => {
+    for (const url of ['/tactic-2d-quiz', '/tactic-2d-quiz?reset=1']) {
+      seed();
+      await loadPage('production', url);
+      expect(window.localStorage.getItem('tq_progress_v1')).toContain('"x"');
+      expect(window.localStorage.getItem('tq_signup_id')).toContain('11111111');
+    }
+    // And the address bar is left as it was (no change for production).
+    expect(window.location.search).toBe('?reset=1');
+    window.localStorage.clear();
+  });
+
+  test('a local development build starts this browser over on every load', async () => {
+    seed();
+    window.localStorage.setItem('other_site_key', 'kept');
+    await loadPage('development', '/tactic-2d-quiz');
+    expect(window.localStorage.getItem('tq_progress_v1')).toBeNull();
+    expect(window.localStorage.getItem('tq_signup_id')).toBeNull();
+    expect(window.localStorage.getItem('other_site_key')).toBe('kept');
+    window.localStorage.clear();
+  });
+
+  test('the rule: development always; otherwise only ?reset=1 where previews are on', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { shouldResetOnLoad } = require('./TacticQuizPage');
+    expect(shouldResetOnLoad('development', false, false)).toBe(true);
+    expect(shouldResetOnLoad('production', false, false)).toBe(false);
+    expect(shouldResetOnLoad('production', false, true)).toBe(false);
+    expect(shouldResetOnLoad('production', true, false)).toBe(false);
+    expect(shouldResetOnLoad('production', true, true)).toBe(true);
+    expect(shouldResetOnLoad('test', true, false)).toBe(false);
+  });
+});
+
 describe('whole page', () => {
   const api = jest.requireMock('./api') as { fetchStartDate: jest.Mock };
   // eslint-disable-next-line @typescript-eslint/no-var-requires
