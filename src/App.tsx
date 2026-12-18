@@ -12,6 +12,7 @@ import ReleaseNotes from './components/ReleaseNotes';
 import DeleteAccountInfo from './components/DeleteAccountInfo';
 import TermsOfService from './components/TermsOfService';
 import ChildrenPrivacyNotice from './components/ChildrenPrivacyNotice';
+import { AboutFaqSection } from './components/AboutFaqSection';
 import MentalTrainingQuizPage from './features/mentalTraining/MentalTrainingQuizPage';
 
 type ButtonProps =
@@ -156,6 +157,8 @@ function App() {
                     isReversed={feature.isReversed}
                   />
                 ))}
+
+                <AboutFaqSection />
 
                 <CTASection>
                   <CTAImageWrapper>
