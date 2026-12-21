@@ -9,8 +9,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="BravoBall is your personal soccer training coach: training plans and follow-along drills built for your game, for any place and any equipment."
+      content="BravoBall is a soccer training app. Get a personal training plan and follow-along video drills built around your position, level and schedule. Free on iPhone and Android."
     />
+        <link rel="canonical" href="https://www.bravoball.app/" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="BravoBall" />
+    <meta property="og:title" content="BravoBall: Soccer Training App with Personal Plans and Drills" />
+    <meta property="og:description" content="BravoBall is a soccer training app for players. Get a personal training plan and follow-along video drills built around your position, level and schedule. Free on iPhone and Android." />
+    <meta property="og:url" content="https://www.bravoball.app/" />
+    <meta property="og:image" content="https://www.bravoball.app/bravo.png" />
+    <meta property="og:image:alt" content="Bravo, the BravoBall mascot" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="BravoBall: Soccer Training App with Personal Plans and Drills" />
+    <meta name="twitter:description" content="A personal soccer training plan and follow-along video drills. Free on iPhone and Android." />
+    <meta name="twitter:image" content="https://www.bravoball.app/bravo.png" />
+    <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Organization", "@id": "https://www.bravoball.app/#org", "name": "BravoBall", "legalName": "Conklin Official LLC", "url": "https://www.bravoball.app/", "logo": "https://www.bravoball.app/bravo.png", "email": "team@conklinofficial.com"}</script>
+    <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebSite", "@id": "https://www.bravoball.app/#site", "url": "https://www.bravoball.app/", "name": "BravoBall", "publisher": {"@id": "https://www.bravoball.app/#org"}}</script>
+    <script type="application/ld+json">{"@context": "https://schema.org", "@type": "MobileApplication", "@id": "https://www.bravoball.app/#app", "name": "BravoBall", "alternateName": "BravoBall Soccer Training", "description": "BravoBall is a soccer training app that builds a personal training plan and follow-along video drills around your position, level, goals and schedule.", "url": "https://www.bravoball.app/", "applicationCategory": "SportsApplication", "operatingSystem": "iOS, Android", "image": "https://www.bravoball.app/bravo.png", "screenshot": ["https://www.bravoball.app/screens/training-plan-path.webp", "https://www.bravoball.app/screens/session-generator.webp", "https://www.bravoball.app/screens/drill-follow-along.webp", "https://www.bravoball.app/screens/progress-calendar.webp"], "downloadUrl": ["https://apps.apple.com/us/app/bravoball/id6746950846", "https://play.google.com/store/apps/details?id=com.bravoball.app.bravoball_flutter"], "publisher": {"@id": "https://www.bravoball.app/#org"}, "offers": [{"@type": "Offer", "name": "Free", "price": "0", "priceCurrency": "USD"}, {"@type": "Offer", "name": "Premium (monthly)", "price": "9.99", "priceCurrency": "USD"}, {"@type": "Offer", "name": "Premium (yearly)", "price": "69.99", "priceCurrency": "USD"}]}</script>
+    <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is BravoBall?", "acceptedAnswer": {"@type": "Answer", "text": "BravoBall is a soccer training app for iPhone and Android. You tell it your position, level, goals and weekly schedule, and it builds a personal training plan with follow-along video drills for every session."}}, {"@type": "Question", "name": "Who is BravoBall for?", "acceptedAnswer": {"@type": "Answer", "text": "Youth and teen soccer players who want to train on their own between team practices, and their parents. Players 13 and older can create their own account. Players 12 and under need a parent's or guardian's permission."}}, {"@type": "Question", "name": "How much does BravoBall cost?", "acceptedAnswer": {"@type": "Answer", "text": "BravoBall is free to download and has a free tier. BravoBall Premium costs $9.99 per month or $69.99 per year."}}, {"@type": "Question", "name": "Do I need any equipment?", "acceptedAnswer": {"@type": "Answer", "text": "No. Tell Bravo the space and equipment you have, and it builds sessions to match, whether that is a backyard, a gym or a full field."}}, {"@type": "Question", "name": "What can I do in the app?", "acceptedAnswer": {"@type": "Answer", "text": "Follow a weekly training plan built around your games and practices, build a custom session from 100+ drills, follow along with a video demo and timer for every drill, and track your streak and training calendar."}}, {"@type": "Question", "name": "Is BravoBall available on iPhone and Android?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. BravoBall is on the App Store for iPhone and on Google Play for Android."}}, {"@type": "Question", "name": "Is BravoBall safe for kids?", "acceptedAnswer": {"@type": "Answer", "text": "Players 12 and under can use BravoBall only with a parent's or guardian's permission. We don't send a child's information to analytics or advertising companies, and children are hidden from the public leaderboard by default. See our Children's Privacy notice for details."}}]}</script>
     <link rel="apple-touch-icon" href="%PUBLIC_URL%/bravo.png" />
     <!--
       manifest.json provides metadata used when your web app is installed on a
@@ -28,7 +45,7 @@
     -->
     <link href="https://fonts.googleapis.com/css2?family=Potta+One&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <title>BravoBall - Smart Soccer Training</title>
+    <title>BravoBall: Soccer Training App with Personal Plans and Drills</title>
     <style>
       body {
         margin: 0;
@@ -39,7 +56,7 @@
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
-    <div id="root"></div>
+    <div id="root"><main style="max-width:720px;margin:0 auto;padding:96px 24px;font-family:Poppins,sans-serif;color:#4b4b4b"><h1>BravoBall: soccer training app</h1><p>BravoBall is a soccer training app for iPhone and Android. Tell it your position, level, goals and weekly schedule, and it builds a personal training plan with follow-along video drills for every session. It is free to download, with a free tier and an optional Premium plan at $9.99 per month or $69.99 per year.</p><p><a href="https://apps.apple.com/us/app/bravoball/id6746950846">Download for iOS</a> · <a href="https://play.google.com/store/apps/details?id=com.bravoball.app.bravoball_flutter">Download for Android</a></p><h2>Frequently asked questions</h2><h3>What is BravoBall?</h3><p>BravoBall is a soccer training app for iPhone and Android. You tell it your position, level, goals and weekly schedule, and it builds a personal training plan with follow-along video drills for every session.</p><h3>Who is BravoBall for?</h3><p>Youth and teen soccer players who want to train on their own between team practices, and their parents. Players 13 and older can create their own account. Players 12 and under need a parent's or guardian's permission.</p><h3>How much does BravoBall cost?</h3><p>BravoBall is free to download and has a free tier. BravoBall Premium costs $9.99 per month or $69.99 per year.</p><h3>Do I need any equipment?</h3><p>No. Tell Bravo the space and equipment you have, and it builds sessions to match, whether that is a backyard, a gym or a full field.</p><h3>What can I do in the app?</h3><p>Follow a weekly training plan built around your games and practices, build a custom session from 100+ drills, follow along with a video demo and timer for every drill, and track your streak and training calendar.</p><h3>Is BravoBall available on iPhone and Android?</h3><p>Yes. BravoBall is on the App Store for iPhone and on Google Play for Android.</p><h3>Is BravoBall safe for kids?</h3><p>Players 12 and under can use BravoBall only with a parent's or guardian's permission. We don't send a child's information to analytics or advertising companies, and children are hidden from the public leaderboard by default. See our Children's Privacy notice for details.</p><p><a href="/privacy">Privacy Policy</a> · <a href="/privacy/children">Children's Privacy</a> · <a href="/terms">Terms of Service</a></p></main></div>
     <!--
       This HTML file is a template.
       If you open it directly in the browser, you will see an empty page.

@@ -1,0 +1,44 @@
+# BravoBall
+
+> BravoBall is a soccer training app for iPhone and Android. Players tell it their position, level, goals and weekly schedule, and it builds a personal training plan with follow-along video drills. Free to download, with a free tier and an optional Premium plan ($9.99/month or $69.99/year). Made by Conklin Official LLC.
+
+## Download
+- [App Store (iPhone)](https://apps.apple.com/us/app/bravoball/id6746950846)
+- [Google Play (Android)](https://play.google.com/store/apps/details?id=com.bravoball.app.bravoball_flutter)
+
+## Pages
+- [Home](https://www.bravoball.app/): what BravoBall is, features and FAQ
+- [Privacy Policy](https://www.bravoball.app/privacy)
+- [Children's Privacy](https://www.bravoball.app/privacy/children): players 12 and under need a parent's permission
+- [Terms of Service](https://www.bravoball.app/terms)
+- [Delete account](https://www.bravoball.app/delete-account-info)
+
+## Key facts
+- Personal weekly training plan built around your games and team practices
+- Build any session from 100+ drills: pick focus skills, time, space and equipment
+- Video demo, sets, reps and timer for every drill
+- Streaks, training calendar and saved progress
+- Players 13+ can sign up themselves; players 12 and under need a parent's or guardian's permission
+- Contact: team@conklinofficial.com
+
+## FAQ
+### What is BravoBall?
+BravoBall is a soccer training app for iPhone and Android. You tell it your position, level, goals and weekly schedule, and it builds a personal training plan with follow-along video drills for every session.
+
+### Who is BravoBall for?
+Youth and teen soccer players who want to train on their own between team practices, and their parents. Players 13 and older can create their own account. Players 12 and under need a parent's or guardian's permission.
+
+### How much does BravoBall cost?
+BravoBall is free to download and has a free tier. BravoBall Premium costs $9.99 per month or $69.99 per year.
+
+### Do I need any equipment?
+No. Tell Bravo the space and equipment you have, and it builds sessions to match, whether that is a backyard, a gym or a full field.
+
+### What can I do in the app?
+Follow a weekly training plan built around your games and practices, build a custom session from 100+ drills, follow along with a video demo and timer for every drill, and track your streak and training calendar.
+
+### Is BravoBall available on iPhone and Android?
+Yes. BravoBall is on the App Store for iPhone and on Google Play for Android.
+
+### Is BravoBall safe for kids?
+Players 12 and under can use BravoBall only with a parent's or guardian's permission. We don't send a child's information to analytics or advertising companies, and children are hidden from the public leaderboard by default. See our Children's Privacy notice for details.
